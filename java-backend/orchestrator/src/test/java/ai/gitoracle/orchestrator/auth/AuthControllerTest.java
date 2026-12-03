@@ -71,6 +71,14 @@ class AuthControllerTest {
     }
 
     @Test
+    void configNamesLangfuseOnlyWhenADeploymentSetsIt() {
+        assertThat(controller.config()).containsEntry("githubLogin", true).doesNotContainKey("langfuseUrl");
+
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "langfusePublicUrl", "https://langfuse.example.com/");
+        assertThat(controller.config()).containsEntry("langfuseUrl", "https://langfuse.example.com");
+    }
+
+    @Test
     void loginRedirectsToGitHubWithAFreshStateInACookie() {
         ResponseEntity<Void> response = controller.login();
 

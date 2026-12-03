@@ -3,7 +3,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { useQuery } from '@tanstack/react-query';
 import { Activity, ArrowUpRight, ExternalLink, KeyRound, Unplug } from 'lucide-react';
-import { fetchTraceList, formatMs, LANGFUSE_URL, type TraceListRow } from '../api/traces';
+import { fetchTraceList, formatMs, useLangfuseUrl, type TraceListRow } from '../api/traces';
 import TraceViewer from '../components/TraceViewer';
 import { Alert, EmptyState, LoadingState, PageHeader } from '../components/ui';
 import { containerVariants, itemVariants } from '../utils/motion';
@@ -20,6 +20,7 @@ import { isRunning, stateMeta } from '../utils/jobState';
  */
 export default function LangfuseEmbed() {
   const [params, setParams] = useSearchParams();
+  const langfuseUrl = useLangfuseUrl();
   const { data, isLoading, isError, error } = useQuery({
     queryKey: ['trace-list'],
     queryFn: fetchTraceList,
@@ -44,7 +45,7 @@ export default function LangfuseEmbed() {
         title="LLM traces"
         description="Every prompt, response, token and millisecond the agents spent on a job — one trace per job."
         actions={
-          <a href={LANGFUSE_URL} target="_blank" rel="noreferrer" className="btn btn-secondary btn-sm">
+          <a href={langfuseUrl} target="_blank" rel="noreferrer" className="btn btn-secondary btn-sm">
             Langfuse <ExternalLink size={13} />
           </a>
         }

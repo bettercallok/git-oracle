@@ -1,0 +1,21 @@
+# Grafana and Langfuse on their own hosts, each behind its own login. The
+# overlay fills in both hosts from site.env; add each as a public hostname on
+# the Cloudflare Tunnel, pointing at the same Traefik address as the app.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: gitoracle-observability
+spec:
+  rules:
+    - host: grafana.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: grafana, port: { number: 3000 } } }
+    - host: langfuse.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend: { service: { name: langfuse, port: { number: 3000 } } }

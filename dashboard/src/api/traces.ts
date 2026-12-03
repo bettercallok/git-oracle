@@ -1,3 +1,4 @@
+import { useQuery } from '@tanstack/react-query';
 import { apiClient } from './client';
 
 /**
@@ -81,6 +82,20 @@ export async function fetchTraceList(): Promise<TraceListResponse> {
 
 /** Still reachable as a secondary link, for people who want Langfuse's own UI. */
 export const LANGFUSE_URL = import.meta.env.VITE_LANGFUSE_URL || 'http://localhost:3002';
+
+/**
+ * Langfuse's address for this deployment: the server's LANGFUSE_PUBLIC_URL
+ * (GET /auth/config) when it sets one, else the build-time default above. A
+ * hosted dashboard image is built once, so the build can't know its address.
+ */
+export function useLangfuseUrl(): string {
+  const { data } = useQuery({
+    queryKey: ['auth-config'],
+    queryFn: async () => (await apiClient.get('/auth/config')).data as { langfuseUrl?: string },
+    staleTime: Infinity,
+  });
+  return data?.langfuseUrl || LANGFUSE_URL;
+}
 
 /** Pipeline order, so a job's agents read top to bottom the way it ran. */
 export const AGENT_META: Record<string, { label: string; tone: string }> = {
