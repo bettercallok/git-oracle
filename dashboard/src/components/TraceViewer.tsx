@@ -6,7 +6,7 @@ import {
   Hash, KeyRound, RefreshCw, Timer, Unplug,
 } from 'lucide-react';
 import {
-  agentMeta, fetchJobTrace, formatCost, formatMs, LANGFUSE_URL,
+  agentMeta, fetchJobTrace, formatCost, formatMs, useLangfuseUrl,
   type TraceCall, type TraceMessage, type TraceSummary,
 } from '../api/traces';
 import { formatNumber, formatTime, errorMessage } from '../utils/format';
@@ -26,6 +26,7 @@ export default function TraceViewer({ jobId, live = false }: { jobId: string; li
     refetchInterval: live ? 5000 : false,
   });
   const [open, setOpen] = useState<string | null>(null);
+  const langfuseUrl = useLangfuseUrl();
 
   if (isLoading) return <LoadingState label="Loading LLM trace…" />;
   if (isError || !data) {
@@ -70,7 +71,7 @@ export default function TraceViewer({ jobId, live = false }: { jobId: string; li
       <Waterfall calls={calls} total={summary.wallClockMs} open={open} onToggle={id => setOpen(open === id ? null : id)} />
       <div className="trace-foot">
         <span className="muted">{summary.models.join(' · ')}</span>
-        <a className="link" href={`${LANGFUSE_URL}/trace/${jobId}`} target="_blank" rel="noreferrer">
+        <a className="link" href={`${langfuseUrl}/trace/${jobId}`} target="_blank" rel="noreferrer">
           Open in Langfuse <ExternalLink size={12} />
         </a>
       </div>

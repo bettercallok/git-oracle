@@ -22,6 +22,13 @@ subprojects {
         targetCompatibility = JavaVersion.VERSION_21
     }
 
+    // Boot 3.2's BOM brings Testcontainers 1.19, whose Docker client speaks API
+    // 1.32. Docker Engine 29 (GitHub's runners since late Nov 2026, Docker
+    // Desktop 4.5x) refuses anything below 1.44, so every Testcontainers test
+    // failed with "Could not find a valid Docker environment". 1.21.4 is the
+    // last 1.x release and negotiates a current API version.
+    ext['testcontainers.version'] = '1.21.4'
+
     dependencyManagement {
         imports {
             mavenBom org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES

@@ -1,0 +1,53 @@
+# Observability: Prometheus (with the Kafka, Redis and Postgres exporters),
+# Grafana, Langfuse and Kafka UI, configured like docker-compose.infra.yml.
+# An overlay turns it on with `components: [../../components/observability]`.
+#
+# Grafana and Langfuse are public through the ingress, each behind its own
+# login. Prometheus and Kafka UI stay inside the cluster: Kafka UI has no
+# login and can publish to any topic, so reach both with kubectl port-forward.
+#
+# Adds about 0.6 GB of memory requests (1.4 GB at the limits).
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+
+resources:
+  - prometheus.yaml
+  - grafana.yaml
+  - langfuse.yaml
+  - kafka-ui.yaml
+  - ingress.yaml
+
+configMapGenerator:
+  - name: prometheus-config
+    files:
+      - prometheus.yml
+  - name: prometheus-rules
+    files:
+      - gitoracle.yml=../../../../infrastructure/prometheus/rules/gitoracle.yml
+  - name: grafana-datasources
+    files:
+      - datasources.yml=../../../../infrastructure/grafana/provisioning/datasources/datasources.yml
+  - name: grafana-dashboard-providers
+    files:
+      - dashboards.yml=../../../../infrastructure/grafana/provisioning/dashboards/dashboards.yml
+  - name: grafana-dashboards
+    files:
+      - gitOracle-pipeline.json=../../../../infrastructure/grafana/dashboards/gitOracle-pipeline.json
+  # Where agents and the orchestrator send traces. Merged into the shared config.
+  - name: gitoracle-config
+    behavior: merge
+    literals:
+      - LANGFUSE_HOST=http://langfuse:3000
+
+patches:
+  # Let the ingress controller reach Grafana and Langfuse, as it does the gateway.
+  - target:
+      kind: NetworkPolicy
+      name: ingress-controller-to-public-services
+    patch: |-
+      - op: replace
+        path: /spec/podSelector/matchExpressions/0/values
+        value: [api-gateway, dashboard, grafana, langfuse]
+      - op: add
+        path: /spec/ingress/0/ports/-
+        value: { protocol: TCP, port: 3000 }

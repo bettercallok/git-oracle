@@ -92,9 +92,19 @@ public class AuthController {
      * so it must only be true when someone can really get in that way: a new fork
      * with App credentials but nobody invited still needs its bootstrap key.
      */
+    // Where people open Langfuse's own UI. Read by the dashboard at runtime, because
+    // a hosted dashboard image is built once and can't know its deployment's address.
+    @Value("${LANGFUSE_PUBLIC_URL:}")
+    private String langfusePublicUrl = "";
+
     @GetMapping("/config")
     public Map<String, Object> config() {
-        return Map.of("githubLogin", github.isConfigured() && policy.admitsAnyone());
+        Map<String, Object> config = new java.util.LinkedHashMap<>();
+        config.put("githubLogin", github.isConfigured() && policy.admitsAnyone());
+        if (langfusePublicUrl != null && !langfusePublicUrl.isBlank()) {
+            config.put("langfuseUrl", langfusePublicUrl.trim().replaceAll("/+$", ""));
+        }
+        return config;
     }
 
     @GetMapping("/github/login")

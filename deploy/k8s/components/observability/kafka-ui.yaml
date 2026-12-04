@@ -1,0 +1,56 @@
+# Kafka UI. Not on the ingress: it has no login and can publish to any topic,
+# so anyone who reached it could inject pipeline events. Open it with
+#   kubectl -n gitoracle port-forward svc/kafka-ui 8089:8080
+# and browse http://localhost:8089 (through an SSH tunnel from your own machine).
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka-ui
+spec:
+  selector: { app.kubernetes.io/name: kafka-ui }
+  ports: [{ name: http, port: 8080 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kafka-ui
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: kafka-ui }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: kafka-ui }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 100
+        runAsGroup: 101
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: kafka-ui
+          image: provectuslabs/kafka-ui:v0.7.2
+          env:
+            - { name: JAVA_OPTS, value: "-Xmx160m" }
+            - { name: KAFKA_CLUSTERS_0_NAME, value: gitoracle }
+            - { name: KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS, value: "kafka:9094" }
+            - { name: KAFKA_CLUSTERS_0_PROPERTIES_SECURITY_PROTOCOL, value: PLAINTEXT }
+            - { name: AUTH_TYPE, value: DISABLED }
+            - { name: DYNAMIC_CONFIG_ENABLED, value: "false" }
+          ports: [{ containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /actuator/health, port: 8080 }
+            initialDelaySeconds: 30
+            periodSeconds: 20
+          resources:
+            requests: { memory: 150Mi, cpu: 20m }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: {} }

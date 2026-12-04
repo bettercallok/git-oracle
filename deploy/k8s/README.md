@@ -24,12 +24,26 @@ deploy/k8s/
 | Postgres schema | the orchestrator's Flyway migrations at startup | agent tables from `infrastructure/postgres/init.sql` |
 
 The namespace enforces the `restricted` Pod Security Standard, so every pod
-runs non-root with capabilities dropped. Observability (Langfuse, Prometheus,
-Grafana, Kafka UI) is left out to save memory, as CI does.
+runs non-root with capabilities dropped.
+
+### Observability (`components/observability`, on in the k3s overlay)
+
+| | Where | Login |
+|---|---|---|
+| Grafana (with the GitOracle dashboard and alert rules) | `https://<GRAFANA_PUBLIC_HOST>` | `admin` / `GRAFANA_ADMIN_PASSWORD` |
+| Langfuse (LLM traces; the dashboard's trace links open it) | `https://<LANGFUSE_PUBLIC_HOST>` | `LANGFUSE_INIT_USER_EMAIL` / `LANGFUSE_INIT_USER_PASSWORD` |
+| Prometheus | inside the cluster only | `kubectl -n gitoracle port-forward svc/prometheus 9090` |
+| Kafka UI | inside the cluster only: it has no login and can publish to any topic | `kubectl -n gitoracle port-forward svc/kafka-ui 8089:8080` |
+
+Add both public hosts to the Cloudflare Tunnel with the same service URL as
+the app. For the two port-forwards, open an SSH tunnel from your machine first
+(`ssh -L 9090:localhost:9090 ...`). It adds about 0.6 GB of requests; on an
+8 GB VM, remove the `components:` line from the overlay if pods are OOM-killed,
+or resize the VM.
 
 ## Size
 
-Requests add up to about 3.3 GB and the limits to about 8 GB, on top of about
+Without observability, requests add up to about 3.3 GB and the limits to about 8 GB, on top of about
 0.5 GB for k3s itself. An 8 GB VM (Azure B2as v2) is the minimum and will be
 tight while a test Job runs. If pods are OOM-killed, use 16 GB (B4as v2).
 
@@ -126,3 +140,10 @@ and the test runner's sandbox ran a real Job (`KubernetesJobSandboxClusterIT`).
 The whole stack together, the tunnel, and NetworkPolicy enforcement were not
 tested: the test cluster had 1.5 GB, and its policy controller (k3s inside
 Docker Desktop) didn't filter traffic.
+
+Observability, on a 3 GB k3s v1.30 cluster with Postgres, Kafka and Redis:
+every pod ran under the restricted policy. Langfuse created its project and
+accepted the configured API keys (and refused others), Grafana's admin login
+worked and anonymous access was refused, both its datasources were healthy,
+the dashboard and alert rules loaded, the exporters' targets were up, and
+Traefik routed both public hosts while Kafka UI stayed unreachable from outside.

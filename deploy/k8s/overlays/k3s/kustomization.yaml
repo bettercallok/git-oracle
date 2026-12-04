@@ -13,6 +13,10 @@ resources:
   - ../../base
   - cloudflared.yaml
 
+# Prometheus, Grafana, Langfuse and Kafka UI. Remove to save about 0.6 GB.
+components:
+  - ../../components/observability
+
 # Built by .github/workflows/images.yml. Pin newTag to a commit SHA for a
 # repeatable deploy; "main" follows the latest build.
 images:
@@ -47,3 +51,17 @@ replacements:
     targets:
       - select: { kind: Ingress, name: gitoracle }
         fieldPaths: [spec.rules.0.host]
+  - source:
+      kind: ConfigMap
+      name: gitoracle-config
+      fieldPath: data.GRAFANA_PUBLIC_HOST
+    targets:
+      - select: { kind: Ingress, name: gitoracle-observability }
+        fieldPaths: [spec.rules.0.host]
+  - source:
+      kind: ConfigMap
+      name: gitoracle-config
+      fieldPath: data.LANGFUSE_PUBLIC_HOST
+    targets:
+      - select: { kind: Ingress, name: gitoracle-observability }
+        fieldPaths: [spec.rules.1.host]

@@ -60,5 +60,11 @@ data:
   GITORACLE_DASHBOARD_URL: https://gitoracle.example.com
   GITORACLE_ALLOWED_ORIGINS: https://gitoracle.example.com
   GITORACLE_ALLOWED_REPOS: ""
+  # Observability (components/observability). Unused without it.
+  GRAFANA_PUBLIC_HOST: grafana.example.com
+  GRAFANA_PUBLIC_URL: https://grafana.example.com
+  LANGFUSE_PUBLIC_HOST: langfuse.example.com
+  LANGFUSE_PUBLIC_URL: https://langfuse.example.com
+  LANGFUSE_INIT_USER_EMAIL: admin@example.com
   LLM_BASE_URL: https://api.example.com/v1/chat/completions
   LLM_MODEL_NAME: set-me

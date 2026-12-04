@@ -1,0 +1,72 @@
+# Grafana with the repository's datasources and pipeline dashboard
+# (infrastructure/grafana). Public at GRAFANA_PUBLIC_HOST, admin login only.
+apiVersion: v1
+kind: Service
+metadata:
+  name: grafana
+spec:
+  selector: { app.kubernetes.io/name: grafana }
+  ports: [{ name: http, port: 3000 }]
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: grafana
+spec:
+  serviceName: grafana
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: grafana }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: grafana }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 472
+        runAsGroup: 472
+        fsGroup: 472
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: grafana
+          image: grafana/grafana:10.4.4
+          env:
+            - { name: GF_SECURITY_ADMIN_USER, value: admin }
+            - { name: GF_SECURITY_ADMIN_PASSWORD, valueFrom: { secretKeyRef: { name: gitoracle-secrets, key: GRAFANA_ADMIN_PASSWORD } } }
+            - { name: GF_USERS_ALLOW_SIGN_UP, value: "false" }
+            - { name: GF_AUTH_ANONYMOUS_ENABLED, value: "false" }
+            - { name: GF_ANALYTICS_REPORTING_ENABLED, value: "false" }
+            - { name: GF_SERVER_ROOT_URL, valueFrom: { configMapKeyRef: { name: gitoracle-config, key: GRAFANA_PUBLIC_URL } } }
+            # Read by the provisioned PostgreSQL datasource.
+            - { name: GF_DATASOURCE_PG_DATABASE, valueFrom: { configMapKeyRef: { name: gitoracle-config, key: POSTGRES_DB } } }
+            - { name: GF_DATASOURCE_PG_USER, valueFrom: { configMapKeyRef: { name: gitoracle-config, key: POSTGRES_USER } } }
+            - { name: GF_DATASOURCE_PG_PASSWORD, valueFrom: { secretKeyRef: { name: gitoracle-secrets, key: POSTGRES_PASSWORD } } }
+          ports: [{ containerPort: 3000 }]
+          readinessProbe:
+            httpGet: { path: /api/health, port: 3000 }
+            periodSeconds: 15
+          resources:
+            requests: { memory: 100Mi, cpu: 20m }
+            limits: { memory: 220Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: data, mountPath: /var/lib/grafana }
+            - { name: tmp, mountPath: /tmp }
+            - { name: datasources, mountPath: /etc/grafana/provisioning/datasources, readOnly: true }
+            - { name: dashboard-providers, mountPath: /etc/grafana/provisioning/dashboards, readOnly: true }
+            - { name: dashboards, mountPath: /var/lib/grafana/dashboards, readOnly: true }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+        - { name: datasources, configMap: { name: grafana-datasources } }
+        - { name: dashboard-providers, configMap: { name: grafana-dashboard-providers } }
+        - { name: dashboards, configMap: { name: grafana-dashboards } }
+  volumeClaimTemplates:
+    - metadata: { name: data }
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources: { requests: { storage: 1Gi } }
