@@ -8,6 +8,7 @@ import org.slf4j.LoggerFactory;
 import java.io.IOException;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HexFormat;
@@ -84,6 +85,7 @@ class KubernetesJobSandbox {
                                        List<Mount> mounts, String uid, String gid, int timeoutSeconds)
             throws IOException, InterruptedException {
         String name = jobName(jobId);
+        createNestedMountPoints(mounts);
         Map<String, Object> spec = jobSpec(name, jobId, image, workingDir, shellCommand, mounts, uid, gid,
             timeoutSeconds, settings);
         var created = api.post(jobsPath(), JSON.writeValueAsString(spec));
@@ -255,6 +257,34 @@ class KubernetesJobSandbox {
         job.put("metadata", Map.of("name", name, "labels", labels));
         job.put("spec", jobSpec);
         return job;
+    }
+
+    /**
+     * Creates, as this service's own user, every mount point that lies inside
+     * another mount, such as the dependency cache at {@code /tmp/.cache/pip}
+     * inside {@code /tmp}.
+     *
+     * <p>Left to the container runtime, those directories are created as root
+     * on the shared claim. This service (non-root) then could not delete the
+     * job's workspace, and every later test run of the same job (the fixer's
+     * next self-test, the orchestrator's own run) failed with
+     * AccessDeniedException, so jobs escalated after three attempts.
+     */
+    static void createNestedMountPoints(List<Mount> mounts) throws IOException {
+        for (Mount inner : mounts) {
+            for (Mount outer : mounts) {
+                if (inner == outer) continue;
+                String parent = outer.containerPath().replaceAll("/+$", "");
+                String child = inner.containerPath();
+                if (!child.startsWith(parent + "/")) continue;
+                Path base = outer.hostPath().toAbsolutePath().normalize();
+                Path dir = base.resolve(child.substring(parent.length() + 1)).normalize();
+                if (!dir.startsWith(base) || dir.equals(base)) {
+                    throw new IOException("Mount point " + child + " escapes " + outer.hostPath());
+                }
+                Files.createDirectories(dir);
+            }
+        }
     }
 
     /** {@code hostPath} relative to the claim's root; anything outside it is refused. */
