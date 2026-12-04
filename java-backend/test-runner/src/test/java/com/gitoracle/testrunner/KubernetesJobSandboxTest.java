@@ -170,4 +170,30 @@ class KubernetesJobSandboxTest {
         String json = new ObjectMapper().writeValueAsString(spec());
         assertThat(new ObjectMapper().readTree(json).path("kind").asText()).isEqualTo("Job");
     }
+
+    @Test
+    void nestedMountPointsAreCreatedByThisService(@org.junit.jupiter.api.io.TempDir Path dir) throws IOException {
+        Path tmp = dir.resolve("job/.sandbox-scratch/tmp");
+        Path cache = dir.resolve(".dep-cache/abc/pip");
+        java.nio.file.Files.createDirectories(tmp);
+        java.nio.file.Files.createDirectories(cache);
+
+        KubernetesJobSandbox.createNestedMountPoints(List.of(
+            new KubernetesJobSandbox.Mount(dir.resolve("job"), "/repo"),
+            new KubernetesJobSandbox.Mount(tmp, "/tmp"),
+            new KubernetesJobSandbox.Mount(cache, "/tmp/.cache/pip")));
+
+        // Exists before the pod starts, so the runtime never makes it as root.
+        assertThat(tmp.resolve(".cache/pip")).isDirectory();
+        // Mounts that are not nested get nothing extra.
+        assertThat(dir.resolve("job/tmp")).doesNotExist();
+    }
+
+    @Test
+    void nestedMountPointCannotEscapeItsParent(@org.junit.jupiter.api.io.TempDir Path dir) {
+        assertThatThrownBy(() -> KubernetesJobSandbox.createNestedMountPoints(List.of(
+            new KubernetesJobSandbox.Mount(dir.resolve("tmp"), "/tmp"),
+            new KubernetesJobSandbox.Mount(dir.resolve("x"), "/tmp/../../etc"))))
+            .isInstanceOf(IOException.class);
+    }
 }
