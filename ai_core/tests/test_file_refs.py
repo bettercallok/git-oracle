@@ -68,3 +68,16 @@ def repo(tmp_path):
 def test_files_in_report_only_returns_tracked_files(repo):
     assert files_in_report(str(repo), 'File "/srv/pkg/cart.py", line 1', "also untracked.py") == ["pkg/cart.py"]
     assert files_in_report(str(repo / "missing")) == []
+
+
+def test_class_names_in_prose_resolve_to_their_file():
+    from shared.file_refs import report_files
+    files = ["src/main/java/com/example/RateLimiter.java", "src/main/java/com/example/Stats.java",
+             "src/main/java/com/example/AuthService.java", "docs/RateLimiter.md", "README.md"]
+    assert report_files(files, "RateLimiter lets one request too many through") == [files[0]]
+    assert report_files(files, "Stats.average returns 1.0 for [1, 2]") == [files[1]]
+    assert report_files(files, "AuthService#isAdmin is wrong; Requests hang. The README says") == [files[2]]
+    # two source files with the name: dropped, not guessed
+    assert report_files(files + ["lib/Stats.py"], "Stats.average is off") == []
+    # paths still come first
+    assert report_files(files, "see README.md and RateLimiter") == ["README.md", files[0]]

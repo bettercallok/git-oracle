@@ -211,7 +211,7 @@ class Neo4jGraphIntegrationTest {
             .doesNotContain("Later change, not in the job's code");
         Map<String, Object> bug = candidates.stream().filter(c -> c.get("sha").equals(bugSha)).findFirst().orElseThrow();
         assertThat(bug).containsEntry("touchedFiles", List.of("cart.py")).containsEntry("linesChanged", 2L);
-        assertThat((List<String>) bug.get("reasons")).contains("a later fix already traced 1 bug(s) to this commit");
+        assertThat((List<String>) bug.get("reasons")).contains("touched cart.py");
 
         assertThat((List<Map<String, Object>>) answer.get("fileHistory")).singleElement()
             .satisfies(f -> assertThat(f).containsEntry("file", "cart.py").containsEntry("bugsTracedHere", 1L));
@@ -226,6 +226,36 @@ class Neo4jGraphIntegrationTest {
 
         // A commit the graph doesn't know doesn't limit anything.
         assertThat(context.context(REPO, List.of("cart.py"), "e".repeat(40), 10)).containsEntry("headInGraph", false);
+    }
+
+    /**
+     * Found by the golden eval: every case is a branch of one repository, and case5 was offered
+     * the other cases' bug commits (sibling branches, older than its HEAD) and picked one.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void candidatesComeOnlyFromTheJobsHistoryNotOtherBranches(@TempDir Path dir) throws Exception {
+        Neo4jGraphService graph = new Neo4jGraphService(client, 30, 2);
+        GraphContextService context = new GraphContextService(client);
+        String jobHead;
+        try (TestRepo repo = new TestRepo(dir)) {
+            repo.write("cart.py", "a = 1\n").commit("Base");
+            repo.git.branchCreate().setName("other").call();
+            repo.git.checkout().setName("other").call();
+            repo.write("cart.py", "a = 2\n").commit("Other branch's change");
+            GitHistoryReader.History other = reader.readHistory(repo.git, null, 100);
+            graph.ingest(REPO, other, List.of());
+
+            repo.git.checkout().setName("main").call();
+            jobHead = repo.write("cart.py", "a = 3\n").commit("Main's change").name();
+            graph.ingest(REPO, reader.readHistory(repo.git, null, 100), List.of());
+        }
+
+        for (List<String> files : List.of(List.of("cart.py"), List.<String>of())) {
+            List<Map<String, Object>> candidates = (List<Map<String, Object>>) context.context(REPO, files, jobHead, 10).get("candidates");
+            assertThat(candidates).extracting(c -> c.get("message")).as("files %s", files)
+                .containsExactlyInAnyOrder("Main's change", "Base");
+        }
     }
 
     /**

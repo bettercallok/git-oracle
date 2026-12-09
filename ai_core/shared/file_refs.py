@@ -26,6 +26,14 @@ _FILE_PATH_RE = re.compile(r"[\w][\w\-./]*\.[A-Za-z0-9]{1,10}")
 # The file name alone is ambiguous; the package says which directory.
 _JVM_FRAME_RE = re.compile(r"\bat\s+((?:[\w$]+\.)+)[\w$<>]+\(([\w$]+\.(?:java|kt|scala|groovy)):\d+\)")
 
+# A class or type named in prose: "RateLimiter lets one request too many through",
+# "Stats.average returns 1.0", "AuthService.isAdmin". CamelCase with an inner capital,
+# or any capitalised name directly followed by ".member" / "#member". Matched against
+# file names (without extension) of source files; a name that fits several files is dropped.
+_TYPE_NAME_RE = re.compile(r"\b([A-Z][a-z0-9]+(?:[A-Z][A-Za-z0-9]*)+|[A-Z][A-Za-z0-9]*(?=[.#][a-z_]\w*\b))")
+_SOURCE_EXTENSIONS = {"java", "kt", "kts", "scala", "groovy", "py", "js", "jsx", "ts", "tsx", "go", "rs", "rb",
+                      "cs", "c", "h", "cc", "cpp", "hpp", "php", "swift", "m", "mm", "dart", "ex", "exs"}
+
 MAX_FILES = 10
 
 
@@ -51,6 +59,29 @@ def file_references(text: str) -> List[str]:
         refs.append("/".join(parts + [match.group(2)]))
     refs.extend(extract_file_paths_from_text(text))
     return list(dict.fromkeys(refs))
+
+
+def type_names(text: str) -> List[str]:
+    """Class/type names mentioned in prose, in order, deduplicated."""
+    if not text:
+        return []
+    return list(dict.fromkeys(_TYPE_NAME_RE.findall(text)))
+
+
+def resolve_type_names(names: Iterable[str], files: List[str]) -> List[str]:
+    """Each name that is the file name (sans extension) of exactly one tracked source file."""
+    by_stem: dict = {}
+    for f in files:
+        base = f.rsplit("/", 1)[-1]
+        stem, dot, ext = base.rpartition(".")
+        if dot and ext.lower() in _SOURCE_EXTENSIONS:
+            by_stem.setdefault(stem, []).append(f)
+    out: List[str] = []
+    for name in names:
+        matches = by_stem.get(name, [])
+        if len(matches) == 1 and matches[0] not in out:
+            out.append(matches[0])
+    return out
 
 
 def tracked_files(repo_path: str) -> Optional[List[str]]:
@@ -107,7 +138,18 @@ def files_in_report(repo_path: str, *texts: str, limit: int = MAX_FILES) -> List
     files = tracked_files(repo_path)
     if not files:
         return []
+    return report_files(files, *texts, limit=limit)
+
+
+def report_files(files: List[str], *texts: str, limit: int = MAX_FILES) -> List[str]:
+    """Tracked files that `texts` name: as paths and stack frames first, then as class names."""
     refs: List[str] = []
+    names: List[str] = []
     for text in texts:
         refs.extend(file_references(text or ""))
-    return resolve_references(dict.fromkeys(refs), files, limit)
+        names.extend(type_names(text or ""))
+    found = resolve_references(dict.fromkeys(refs), files, limit)
+    for f in resolve_type_names(dict.fromkeys(names), files):
+        if f not in found and len(found) < limit:
+            found.append(f)
+    return found

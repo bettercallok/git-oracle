@@ -59,8 +59,8 @@ class CandidateScorerTest {
 
         List<CandidateScorer.Scored> ranked = CandidateScorer.rank(List.of(safe, risky), 1, 10);
         assertThat(ranked.get(0).commit().sha()).isEqualTo("risky");
-        assertThat(ranked.get(0).reasons()).contains("author's commits later needed a fix 4 of 10 times",
-            "a later fix already traced 2 bug(s) to this commit");
+        assertThat(ranked.get(0).reasons()).contains("author's commits later needed a fix 4 of 10 times")
+            .noneMatch(r -> r.contains("later fix already traced") || r.contains("bug fix"));
         assertThat(ranked.get(0).score()).isBetween(0.0, 1.0);
     }
 }

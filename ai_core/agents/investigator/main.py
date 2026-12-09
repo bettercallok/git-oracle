@@ -17,7 +17,7 @@ from shared.prompt_registry import fetch_prompt_versioned, report_prompt_version
 from shared.internal_auth import require_internal_token
 from shared.job_events import report_event
 from shared.body_limit import BodySizeLimitMiddleware
-from shared.file_refs import file_references, resolve_references, tracked_files
+from shared.file_refs import report_files, resolve_references, tracked_files
 from shared.git_context import commit_diff
 from shared.graph_context import fetch_graph_context
 
@@ -172,13 +172,13 @@ def validate_causes(result: InvestigationResult, allowed: Dict[str, Dict[str, An
 
 
 def validate_files(llm_files: List[str], tracked: Optional[List[str]], fallback: List[str]) -> List[str]:
-    """The model's affected files that exist in the repository, else the files the report named."""
+    """The model's affected files as repository paths ("RateLimiter.java" -> its full path when
+    only one file has that name), dropping any the repository doesn't have; else the files the
+    report named. On the golden eval the model once answered a bare file name, the exact-match
+    check dropped it, and the plan went out with no files at all."""
     if tracked is None:
         return llm_files or fallback
-    tracked_set = set(tracked)
-    real = [f for f in dict.fromkeys(f.strip().lstrip("./") if f.startswith("./") else f.strip() for f in llm_files)
-            if f in tracked_set]
-    return real or fallback
+    return resolve_references([f.strip() for f in llm_files], tracked) or fallback
 
 
 @app.post("/investigate", response_model=InvestigationResult)
@@ -188,8 +188,7 @@ async def investigate(request: InvestigationRequest):
     # 1. Which files the report points at: given ones first, then any the stack
     #    trace or instructions name, resolved against the files git tracks.
     tracked = await asyncio.to_thread(tracked_files, request.repo_path)
-    seeds = resolve_references(
-        list(request.affected_files) + file_references(request.bug_description), tracked or [])
+    seeds = report_files(tracked or [], "\n".join(request.affected_files), request.bug_description)
 
     # 2. Candidate commits from the repository graph, scored, with the files'
     #    bug history and co-change. None when unavailable: then plain git log.
@@ -214,16 +213,17 @@ async def investigate(request: InvestigationRequest):
             "What the top candidates changed:\n" + ("\n\n".join(diffs) or "Not available.")
         )
         instruction = (
-            "Rank the commits from the candidate list above that most likely introduced the bug. "
-            "Use only SHAs from that list, copied in full. The graph's score is a prior, not the answer: "
-            "the diffs and the bug description decide."
+            "Pick at most the 3 commits from the candidate list above that most likely introduced the bug, "
+            "most likely first. Use only SHAs from that list, copied in full. The graph's score is a prior, "
+            "not the answer: the diffs and the bug description decide. Commit messages can be wrong: "
+            "a commit titled as a fix or a refactor can still be the cause."
         )
     else:
         allowed = await asyncio.to_thread(known_commits, request.repo_path, seeds)
         evidence = "Recent Git History:\n" + get_recent_commits(request.repo_path, seeds)[:8000]
         instruction = (
-            "Analyze the git history and determine which commits most likely introduced the bug. "
-            "Use only full commit SHAs that appear in the history above."
+            "Analyze the git history and determine which commits (at most 3, most likely first) introduced "
+            "the bug. Use only full commit SHAs that appear in the history above."
         )
 
     # 3. Prompt

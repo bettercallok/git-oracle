@@ -72,8 +72,10 @@ public final class CandidateScorer {
                 reasons.add(String.format(Locale.ROOT, "author's commits later needed a fix %d of %d times",
                     c.authorBuggy(), c.authorCommits()));
             }
-            if (c.laterFixes() > 0) reasons.add("a later fix already traced " + c.laterFixes() + " bug(s) to this commit");
-            if (c.bugFix()) reasons.add("is itself a bug fix");
+            // Not shown, on purpose: that an earlier, already-fixed bug was traced to this commit, or
+            // that its message says "fix". Neither is evidence about this bug, and on the golden
+            // eval (case5, whose bug commit is titled "fix: off-by-one") they steered the model away
+            // from the real cause.
             scored.add(new Scored(c, Math.round(score * 1000) / 1000.0, reasons));
         }
         scored.sort(Comparator.comparingDouble(Scored::score).reversed()

@@ -20,9 +20,15 @@ public class GraphContextService {
     /** Candidates fetched before scoring; the newest commits touching the files, or the repository. */
     static final int POOL = 40;
 
-    // Only commits not newer than the job's commit: later ones aren't in the code that failed.
-    // Timestamps, not ancestry, decide that: a PARENT_OF walk per request costs far more and a
-    // commit dated after HEAD but merged before it is rare.
+    // Only commits in the job's history: ancestors of its commit along PARENT_OF (the commit
+    // included). A timestamp cut-off alone offered other branches' commits: on the golden eval,
+    // case5's candidates were mostly the other cases' bug commits, all on sibling branches of the
+    // same repository, and the model picked one. When the job's commit isn't in the graph,
+    // $ancestors is null and the timestamp is all there is.
+    static final String ANCESTORS =
+        "MATCH (h:Commit {repo: $repo, sha: $head})<-[:PARENT_OF*0..]-(c:Commit) " +
+        "RETURN DISTINCT c.sha AS sha";
+
     private static final String CANDIDATE_SUFFIX =
         "CALL { " +
         "  WITH c " +
@@ -51,13 +57,14 @@ public class GraphContextService {
         LINEAGE +
         "MATCH (c:Commit {repo: $repo})-[m:MODIFIED]->(f) " +
         "WHERE NOT coalesce(c.is_merge, false) AND c.timestamp IS NOT NULL AND c.timestamp.epochMillis <= $before " +
+        "  AND ($ancestors IS NULL OR c.sha IN $ancestors) " +
         "WITH c, collect(DISTINCT asked) AS touched, sum(coalesce(m.added, 0) + coalesce(m.deleted, 0)) AS churn " +
         "ORDER BY c.timestamp DESC LIMIT $pool " + CANDIDATE_SUFFIX;
 
     static final String RECENT_CANDIDATES =
         "MATCH (c:Commit {repo: $repo}) " +
         "WHERE NOT coalesce(c.is_merge, false) AND c.timestamp IS NOT NULL AND c.timestamp.epochMillis <= $before " +
-        "  AND coalesce(c.files_changed, 0) > 0 " +
+        "  AND coalesce(c.files_changed, 0) > 0 AND ($ancestors IS NULL OR c.sha IN $ancestors) " +
         "WITH c ORDER BY c.timestamp DESC LIMIT $pool " +
         "OPTIONAL MATCH (c)-[m:MODIFIED]->(:File) " +
         "WITH c, [] AS touched, sum(coalesce(m.added, 0) + coalesce(m.deleted, 0)) AS churn " + CANDIDATE_SUFFIX;
@@ -105,9 +112,17 @@ public class GraphContextService {
         List<String> known = fileHistory.stream().filter(r -> Boolean.TRUE.equals(r.get("known")))
             .map(r -> (String) r.get("path")).toList();
 
-        List<Map<String, Object>> raw = known.isEmpty()
-            ? rows(RECENT_CANDIDATES, Map.of("repo", repo, "before", before, "pool", POOL))
-            : rows(CANDIDATES_FOR_FILES, Map.of("repo", repo, "files", known, "before", before, "pool", POOL));
+        List<String> ancestors = before == Long.MAX_VALUE ? null : neo4jClient.query(ANCESTORS)
+            .bind(repo).to("repo").bind(headSha).to("head")
+            .fetchAs(String.class).all().stream().toList();
+
+        Map<String, Object> params = new java.util.HashMap<>();   // HashMap: $ancestors may be null
+        params.put("repo", repo);
+        params.put("before", before);
+        params.put("pool", POOL);
+        params.put("ancestors", ancestors);
+        if (!known.isEmpty()) params.put("files", known);
+        List<Map<String, Object>> raw = rows(known.isEmpty() ? RECENT_CANDIDATES : CANDIDATES_FOR_FILES, params);
         List<CandidateScorer.Scored> ranked = CandidateScorer.rank(raw.stream().map(GraphContextService::toCommit).toList(), known.size(), limit);
 
         List<Map<String, Object>> candidates = new ArrayList<>();
