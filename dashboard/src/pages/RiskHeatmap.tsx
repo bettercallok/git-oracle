@@ -88,7 +88,7 @@ export default function RiskHeatmap() {
           </div>
         </div>
         {files.length === 0 ? (
-          <EmptyState icon={<Flame size={20} />} title="No file history yet" description="Files appear here once bug-fix commits are indexed." />
+          <EmptyState icon={<Flame size={20} />} title="No file history yet" description="Files appear here once a bug fix in an allowed repository has been traced back to the commit that introduced the bug." />
         ) : (
           <div className="heatmap-grid">
             {files.map((f, i) => (

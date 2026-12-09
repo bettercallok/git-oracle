@@ -78,3 +78,19 @@ logging:
 gitoracle:
   # /api/v1/risk only shows the caller's allowed repositories, read from here.
   orchestrator-url: ${ORCHESTRATOR_URL:http://localhost:8083}
+  # Repository graph ingest (ForensicsOrchestrator). Each error-ingested event clones the job's
+  # repository and branch this deep and writes only commits newer than the branch's last ingest.
+  forensics:
+    history-depth: ${GITORACLE_FORENSICS_HISTORY_DEPTH:500}
+    max-commits-per-ingest: 2000
+    # Bug-introducer search (SZZ): blame the lines each bug fix changed. Bounded so it fits this
+    # service's small heap and doesn't hold up the listener; it stops early with what it has.
+    szz:
+      max-fix-commits: 100
+      max-files-per-fix: 10
+      time-budget: PT60S
+    # CO_CHANGED_WITH edges: file pairs committed together at least min-count times, ignoring
+    # bulk commits (reformats, imports) that touch more than max-files-per-commit files.
+    co-change:
+      max-files-per-commit: 30
+      min-count: 2

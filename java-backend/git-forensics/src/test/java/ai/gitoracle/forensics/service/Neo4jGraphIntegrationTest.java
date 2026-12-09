@@ -1,0 +1,220 @@
+package ai.gitoracle.forensics.service;
+
+import ai.gitoracle.forensics.controller.RiskController;
+import org.eclipse.jgit.revwalk.RevCommit;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
+import org.junit.jupiter.api.io.TempDir;
+import org.neo4j.driver.AuthTokens;
+import org.neo4j.driver.Driver;
+import org.neo4j.driver.GraphDatabase;
+import org.springframework.data.neo4j.core.Neo4jClient;
+
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.when;
+
+/**
+ * Runs the graph's real Cypher against a real Neo4j. Opt-in, because it needs one and it
+ * <b>deletes everything in that database</b>: point it only at a throwaway instance, e.g.
+ * <pre>
+ * docker run -d --rm --name gitoracle-neo4j-test -p 127.0.0.1:17687:7687 \
+ *   -e NEO4J_AUTH=neo4j/testpassword123 neo4j:5.20-community
+ * GITORACLE_NEO4J_TEST_URI=bolt://localhost:17687 GITORACLE_NEO4J_TEST_PASSWORD=testpassword123 \
+ *   ./gradlew :git-forensics:test --tests '*Neo4jGraphIntegrationTest'
+ * </pre>
+ * The first test expects the database to start with the schema from before the
+ * {@code (repo, sha)} change (main's init.cypher), as an existing deployment would.
+ */
+@EnabledIfEnvironmentVariable(named = "GITORACLE_NEO4J_TEST_URI", matches = ".+")
+class Neo4jGraphIntegrationTest {
+
+    private static final String REPO = "owner/shop";
+    private static Driver driver;
+    private static Neo4jClient client;
+
+    private final GitHistoryReader reader = new GitHistoryReader();
+    private final BugIntroducerFinder finder = new BugIntroducerFinder(100, 10, Duration.ofSeconds(30));
+
+    @BeforeAll
+    static void connect() {
+        driver = GraphDatabase.driver(System.getenv("GITORACLE_NEO4J_TEST_URI"),
+            AuthTokens.basic("neo4j", System.getenv().getOrDefault("GITORACLE_NEO4J_TEST_PASSWORD", "testpassword123")));
+        client = Neo4jClient.create(driver);
+    }
+
+    @AfterAll
+    static void disconnect() {
+        driver.close();
+    }
+
+    @BeforeEach
+    void emptyTheGraph() {
+        client.query("MATCH (n) DETACH DELETE n").run();
+    }
+
+    private long count(String cypher) {
+        return client.query(cypher).fetchAs(Long.class).one().orElseThrow();
+    }
+
+    /** cart.py gets a bug from Bob, then a fix; cart.py and prices.py are committed together twice. */
+    private TestRepo shop(Path dir) throws Exception {
+        TestRepo repo = new TestRepo(dir);
+        repo.write("cart.py", "def total(items):\n    return sum(items[:len(items)])\n")
+            .write("prices.py", "VAT = 0.2\n").commit("Add cart");
+        repo.write("cart.py", "def total(items):\n    return sum(items[:len(items) - 1])\n")
+            .write("prices.py", "VAT = 0.21\n").commit("Tidy totals", "Bob", "bob@example.com");
+        repo.write("cart.py", "def total(items):\n    return sum(items[:len(items)])\n")
+            .commit("fix: total dropped the last item");
+        return repo;
+    }
+
+    @Test
+    void ingestsMigratesOldSchemaAndIsSafeToRepeat(@TempDir Path dir) throws Exception {
+        // A commit node written by the old code, under the old schema.
+        client.query("CREATE (:Commit {sha: 'old', repo: 'owner/legacy', isBugFix: true})").run();
+
+        Neo4jGraphService graph = new Neo4jGraphService(client, 30, 2);
+        try (TestRepo repo = shop(dir)) {
+            GitHistoryReader.History history = reader.readHistory(repo.git, null, 100);
+            List<BugIntroducerFinder.BugLink> links = finder.find(repo.git, history.commits(), history.shallowBoundary());
+            assertThat(links).hasSize(1);
+
+            graph.ingest(REPO, history, links);
+
+            // Schema: the SHA-only constraint is gone, (repo, sha) replaces it, old property renamed.
+            List<String> constraints = client.query("SHOW CONSTRAINTS YIELD name RETURN name").fetchAs(String.class).all().stream().toList();
+            assertThat(constraints).contains("constraint_commit_repo_sha", "constraint_branch_unique")
+                .doesNotContain("constraint_commit_sha");
+            assertThat(count("MATCH (c:Commit {sha: 'old'}) WHERE c.is_bug_fix = true AND c.isBugFix IS NULL RETURN count(c)")).isEqualTo(1);
+
+            // Commits, timestamps, parents, authors, files with line counts.
+            assertThat(count("MATCH (c:Commit {repo: 'owner/shop'}) WHERE c.timestamp IS NOT NULL RETURN count(c)")).isEqualTo(3);
+            assertThat(count("MATCH (:Commit {repo: 'owner/shop'})-[:PARENT_OF]->(:Commit {repo: 'owner/shop'}) RETURN count(*)")).isEqualTo(2);
+            assertThat(count("MATCH (:Developer {email: 'bob@example.com'})-[:AUTHORED]->(c:Commit) RETURN count(c)")).isEqualTo(1);
+            assertThat(count("MATCH (:Commit)-[m:MODIFIED]->(:File {path: 'cart.py', language: 'Python'}) WHERE m.added = 1 AND m.deleted = 1 RETURN count(m)")).isEqualTo(2);
+
+            // SZZ link, co-change (cart.py + prices.py together twice), cursor.
+            assertThat(count("MATCH (i:Commit)-[r:BUG_FIXED_BY]->(f:Commit) WHERE i.message_short = 'Tidy totals' AND r.files = ['cart.py'] RETURN count(r)")).isEqualTo(1);
+            assertThat(client.query("MATCH (:File {path: 'cart.py'})-[r:CO_CHANGED_WITH]-(:File {path: 'prices.py'}) RETURN r.count AS n")
+                .fetchAs(Long.class).all()).containsExactly(2L);
+            assertThat(graph.lastIngestedSha(REPO, "main")).contains(history.headSha());
+
+            // Doing it all again changes nothing: MERGEs, and co-change is recomputed, not incremented.
+            graph.ingest(REPO, history, links);
+            assertThat(count("MATCH (c:Commit {repo: 'owner/shop'}) RETURN count(c)")).isEqualTo(3);
+            assertThat(count("MATCH ()-[r:BUG_FIXED_BY]->() RETURN count(r)")).isEqualTo(1);
+            assertThat(count("MATCH ()-[r:MODIFIED]->() RETURN count(r)")).isEqualTo(5);
+            assertThat(count("MATCH ()-[r:CO_CHANGED_WITH]-() RETURN count(DISTINCT r)")).isEqualTo(1);
+            assertThat(count("MATCH (:File {path: 'cart.py'})-[r:CO_CHANGED_WITH]-() RETURN max(r.count)")).isEqualTo(2);
+
+            // A fork with the same SHAs gets its own nodes instead of taking over these.
+            graph.ingest("someone/shop-fork", history, links);
+            assertThat(count("MATCH (c:Commit {sha: '" + history.headSha() + "'}) RETURN count(c)")).isEqualTo(2);
+            assertThat(count("MATCH (c:Commit {repo: 'owner/shop'})-[:MODIFIED]->(f:File) WHERE f.repo <> 'owner/shop' RETURN count(f)")).isZero();
+        }
+    }
+
+    @Test
+    void anIncrementalIngestAddsOnlyNewCommits(@TempDir Path dir) throws Exception {
+        Neo4jGraphService graph = new Neo4jGraphService(client, 30, 2);
+        try (TestRepo repo = shop(dir)) {
+            GitHistoryReader.History first = reader.readHistory(repo.git, null, 100);
+            graph.ingest(REPO, first, List.of());
+
+            RevCommit next = repo.write("prices.py", "VAT = 0.2\n").write("cart.py", "def total(items):\n    return sum(items)\n")
+                .commit("Simplify");
+            GitHistoryReader.History second = reader.readHistory(repo.git, graph.lastIngestedSha(REPO, "main").orElseThrow(), 100);
+            assertThat(second.incremental()).isTrue();
+            assertThat(second.commits()).extracting(GitHistoryReader.CommitData::sha).containsExactly(next.name());
+
+            graph.ingest(REPO, second, List.of());
+            assertThat(count("MATCH (c:Commit {repo: 'owner/shop'}) RETURN count(c)")).isEqualTo(4);
+            assertThat(count("MATCH (:Commit {sha: '" + first.headSha() + "'})-[:PARENT_OF]->(:Commit {sha: '" + next.name() + "'}) RETURN count(*)")).isEqualTo(1);
+            // The new commit is the third time the two files go together.
+            assertThat(count("MATCH (:File {path: 'cart.py'})-[r:CO_CHANGED_WITH]-(:File {path: 'prices.py'}) RETURN r.count")).isEqualTo(3);
+            assertThat(graph.lastIngestedSha(REPO, "main")).contains(next.name());
+            assertThat(graph.lastIngestedSha(REPO, "other-branch")).isEmpty();
+        }
+    }
+
+    /**
+     * Found by ingesting psf/requests: blame behind a fix reaches past the walk's commit cap, and
+     * 44 of 144 links were silently dropped because their introducer had no node. Parents past the
+     * cap also became empty placeholder commits.
+     */
+    @Test
+    void introducersOlderThanTheCommitCapAreAddedAndNoPlaceholdersAppear(@TempDir Path dir) throws Exception {
+        Neo4jGraphService graph = new Neo4jGraphService(client, 30, 2);
+        try (TestRepo repo = shop(dir)) {
+            repo.write("readme.md", "docs\n").commit("Docs");
+            // Read only the newest 2 commits ("Docs" and the fix): "Tidy totals", the bug, is older.
+            GitHistoryReader.History capped = reader.readHistory(repo.git, null, 2);
+            List<BugIntroducerFinder.BugLink> links = finder.find(repo.git, capped.commits(), capped.shallowBoundary());
+            assertThat(links).hasSize(1);
+            String introducer = links.get(0).introducerSha();
+            assertThat(capped.commits()).noneMatch(c -> c.sha().equals(introducer));
+
+            assertThat(graph.existingShas(REPO, List.of(introducer))).isEmpty();
+            GitHistoryReader.History full = capped.withOlder(reader.readCommits(repo.git, List.of(introducer)));
+            graph.ingest(REPO, full, links);
+
+            assertThat(count("MATCH ()-[r:BUG_FIXED_BY]->() RETURN count(r)")).isEqualTo(1);
+            assertThat(count("MATCH (:Developer {email: 'bob@example.com'})-[:AUTHORED]->(c:Commit {sha: '" + introducer + "'}) " +
+                "WHERE c.timestamp IS NOT NULL RETURN count(c)")).isEqualTo(1);
+            assertThat(count("MATCH (c:Commit) WHERE c.timestamp IS NULL RETURN count(c)")).isZero();
+            // The introducer's child (the fix) is linked to it even though it was written later.
+            assertThat(count("MATCH (:Commit {sha: '" + introducer + "'})-[:PARENT_OF]->(c:Commit {message_short: 'fix: total dropped the last item'}) " +
+                "RETURN count(c)")).isEqualTo(1);
+            assertThat(graph.existingShas(REPO, List.of(introducer, "f".repeat(40)))).containsExactly(introducer);
+            assertThat(count("MATCH (c:Commit {sha: '" + introducer + "'}) WHERE c.out_of_order = true RETURN count(c)")).isEqualTo(1);
+
+            // A later normal read of the same commit clears the flag.
+            graph.ingest(REPO, reader.readHistory(repo.git, null, 100), links);
+            assertThat(count("MATCH (c:Commit) WHERE c.out_of_order = true RETURN count(c)")).isZero();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void theHeatmapRanksWhereBugsCameFromForAllowedReposOnly(@TempDir Path dir) throws Exception {
+        Neo4jGraphService graph = new Neo4jGraphService(client, 30, 2);
+        try (TestRepo repo = shop(dir)) {
+            // Rates need RiskController.MIN_COMMITS_FOR_RATE (5) commits: give Bob and Ada 5 each.
+            for (int i = 0; i < 4; i++) {
+                repo.write("bob" + i + ".py", "b = " + i + "\n").commit("Bob work " + i, "Bob", "bob@example.com");
+            }
+            for (int i = 0; i < 3; i++) {
+                repo.write("ada" + i + ".py", "a = " + i + "\n").commit("Ada work " + i);
+            }
+            repo.write("carol.py", "c = 1\n").commit("Carol's only commit", "Carol", "carol@example.com");
+            GitHistoryReader.History history = reader.readHistory(repo.git, null, 100);
+            graph.ingest(REPO, history, finder.find(repo.git, history.commits(), history.shallowBoundary()));
+            graph.ingest("someone/private", history, finder.find(repo.git, history.commits(), history.shallowBoundary()));
+        }
+
+        RepoAllowList allowList = mock(RepoAllowList.class);
+        when(allowList.repos("tenant")).thenReturn(List.of("owner/shop"));
+        Map<String, Object> body = new RiskController(client, allowList).getRiskHeatmap("tenant").getBody();
+
+        assertThat(body).isNotNull();
+        assertThat((List<Object>) body.get("files")).containsExactly(
+            Map.<String, Object>of("file", "cart.py", "repo", "owner/shop", "bugs", 1L, "heat", "low"));
+
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> developers = (List<Map<String, Object>>) body.get("developers");
+        // Bob wrote the bug: 1 of his 5 commits. Ada wrote the fix and the first version: 0 of 5.
+        // (The old query ranked by fix commits, which put Ada on top.) Carol, 1 commit, isn't rated.
+        assertThat(developers).extracting(d -> d.get("name")).containsExactly("Bob", "Ada");
+        assertThat(developers.get(0)).containsEntry("commits", 5L).containsEntry("bugRate", 0.2);
+        assertThat(developers.get(1)).containsEntry("commits", 5L).containsEntry("bugRate", 0.0);
+    }
+}

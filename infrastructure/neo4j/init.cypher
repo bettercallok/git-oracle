@@ -5,9 +5,16 @@
 
 // ─── Constraints (uniqueness + existence) ─────────────────────
 
-// Commit: SHA is globally unique
-CREATE CONSTRAINT constraint_commit_sha IF NOT EXISTS
-FOR (c:Commit) REQUIRE c.sha IS UNIQUE;
+// Commit: unique per repository. Not by SHA alone: a fork shares its parent's SHAs, and one
+// node per SHA let the second repository overwrite the first's. git-forensics also applies this
+// (Neo4jGraphService.SCHEMA) before its first write, for graphs created before the change.
+DROP CONSTRAINT constraint_commit_sha IF EXISTS;
+CREATE CONSTRAINT constraint_commit_repo_sha IF NOT EXISTS
+FOR (c:Commit) REQUIRE (c.repo, c.sha) IS UNIQUE;
+
+// Branch: where the next ingest of a repository branch resumes (last_sha)
+CREATE CONSTRAINT constraint_branch_unique IF NOT EXISTS
+FOR (b:Branch) REQUIRE (b.repo, b.name) IS UNIQUE;
 
 // Bug: fingerprint is unique (error fingerprint from Sentry)
 CREATE CONSTRAINT constraint_bug_fingerprint IF NOT EXISTS
@@ -83,13 +90,21 @@ FOR (j:AgentJob) ON (j.tenant_id);
 //     message_short: String  — first line only
 //     author_name:   String
 //     author_email:  String
-//     timestamp:     DateTime
+//     timestamp:     DateTime — commit time
 //     repo:          String  — "org/repo" format
-//     files_changed: [String] — list of file paths
+//     files_changed: Integer — number of files the commit changed
 //     additions:     Integer
 //     deletions:     Integer
 //     is_merge:      Boolean
-//     pr_number:     Integer  — linked PR if any
+//     is_bug_fix:    Boolean — from the message (BugFixClassifier); a guess, used to pick SZZ inputs
+//     pr_number:     Integer  — linked PR if any (not written yet)
+// })
+//
+// (:Branch {
+//     repo:        String  — "org/repo"
+//     name:        String  — branch name
+//     last_sha:    String  — newest commit ingested; the next ingest reads only newer ones
+//     ingested_at: DateTime
 // })
 //
 // (:File {
@@ -160,12 +175,18 @@ FOR (j:AgentJob) ON (j.tenant_id);
 
 // ─── Relationship documentation ───────────────────────────────
 //
-// (:Commit)-[:MODIFIED]->(:File)
+// Written by git-forensics today:
+// (:Commit)-[:MODIFIED { added, deleted, change_type }]->(:File)
 // (:Developer)-[:AUTHORED]->(:Commit)
-// (:Commit)-[:PARENT_OF]->(:Commit)           — git DAG (parent commits)
+// (:Commit)-[:PARENT_OF]->(:Commit)           — git DAG, parent -> child
+// (:Commit)-[:BUG_FIXED_BY { files, lines }]->(:Commit)
+//                                             — SZZ: introducer -> the fix that changed its lines
+// (:File)-[:CO_CHANGED_WITH { count }]-(:File) — committed together >= min-count times
+//                                               (direction not meaningful; query it undirected)
+//
+// Planned, not written yet:
 // (:Commit)-[:INTRODUCED]->(:Bug)             — causal attribution
 // (:Commit)-[:SIMILAR_TO { cosine_sim }]->(:Commit)  — semantic similarity
-// (:File)-[:CO_CHANGED_WITH { frequency }]->(:File)  — files often changed together
 // (:Bug)-[:CAUSED { strength: float }]->(:Bug)        — causal chain edges
 // (:Bug)-[:PREVIOUSLY_SEEN_IN]->(:Repo)               — cross-repo tracking
 // (:Fix)-[:RESOLVES]->(:Bug)
@@ -190,10 +211,11 @@ FOR (j:AgentJob) ON (j.tenant_id);
 // WITH d, count(b) as bugs ORDER BY bugs DESC LIMIT 10
 // RETURN d.name, d.email, bugs
 
-// Q4: File risk heatmap
-// MATCH (c:Commit)-[:INTRODUCED]->(:Bug), (c)-[:MODIFIED]->(f:File)
-// WITH f, count(*) as bug_touches ORDER BY bug_touches DESC
-// RETURN f.path, f.repo, bug_touches LIMIT 20
+// Q4: File risk heatmap (what RiskController runs, per allowed repo)
+// MATCH (introducer:Commit)-[r:BUG_FIXED_BY]->(fix:Commit)
+// UNWIND r.files AS path
+// WITH introducer.repo AS repo, path, count(DISTINCT fix) AS bugs
+// RETURN path, repo, bugs ORDER BY bugs DESC LIMIT 20
 
 // Q5: Causal chain strength between two bugs
 // MATCH path = (b1:Bug {fingerprint: $fp1})-[:CAUSED*]->(b2:Bug {fingerprint: $fp2})
