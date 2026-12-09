@@ -93,6 +93,8 @@ FOR (j:AgentJob) ON (j.tenant_id);
 //     timestamp:     DateTime — commit time
 //     repo:          String  — "org/repo" format
 //     files_changed: Integer — number of files the commit changed
+//     parents:       [String] — parent SHAs (PARENT_OF is only drawn to parents in the graph)
+//     out_of_order:  Boolean — read only because a fix blamed it; left out of author bug rates
 //     additions:     Integer
 //     deletions:     Integer
 //     is_merge:      Boolean
@@ -105,6 +107,8 @@ FOR (j:AgentJob) ON (j.tenant_id);
 //     name:        String  — branch name
 //     last_sha:    String  — newest commit ingested; the next ingest reads only newer ones
 //     ingested_at: DateTime
+//     graph_version: Integer — what the ingest wrote (Neo4jGraphService.GRAPH_VERSION); a lower
+//                    one makes the next sync read the branch in full again
 // })
 //
 // (:File {
@@ -181,6 +185,7 @@ FOR (j:AgentJob) ON (j.tenant_id);
 // (:Commit)-[:PARENT_OF]->(:Commit)           — git DAG, parent -> child
 // (:Commit)-[:BUG_FIXED_BY { files, lines }]->(:Commit)
 //                                             — SZZ: introducer -> the fix that changed its lines
+// (:File)-[:RENAMED_FROM]->(:File)            — moved or renamed: new path -> former path
 // (:File)-[:CO_CHANGED_WITH { count }]-(:File) — committed together >= min-count times
 //                                               (direction not meaningful; query it undirected)
 //

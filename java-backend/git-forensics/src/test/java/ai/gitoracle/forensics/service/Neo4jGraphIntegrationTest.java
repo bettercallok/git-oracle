@@ -185,6 +185,92 @@ class Neo4jGraphIntegrationTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void graphContextOffersTheCommitsThatTouchedTheErrorsFilesNoNewerThanTheJob(@TempDir Path dir) throws Exception {
+        Neo4jGraphService graph = new Neo4jGraphService(client, 30, 2);
+        GraphContextService context = new GraphContextService(client);
+        String bugSha;
+        String jobSha;
+        try (TestRepo repo = shop(dir)) {
+            bugSha = repo.git.log().setMaxCount(2).call().iterator().next().getParent(0).name();   // "Tidy totals"
+            repo.write("readme.md", "docs\n").commit("Docs");
+            jobSha = repo.git.getRepository().resolve("HEAD").name();
+            repo.write("cart.py", "def total(items):\n    return sum(items)\n").commit("Later change, not in the job's code");
+            GitHistoryReader.History history = reader.readHistory(repo.git, null, 100);
+            graph.ingest(REPO, history, finder.find(repo.git, history.commits(), history.shallowBoundary()));
+        }
+
+        Map<String, Object> answer = context.context(REPO, List.of("cart.py", "not/in/graph.py"), jobSha, 10);
+
+        assertThat(answer).containsEntry("headInGraph", true)
+            .containsEntry("matchedFiles", List.of("cart.py"))
+            .containsEntry("unmatchedFiles", List.of("not/in/graph.py"));
+        List<Map<String, Object>> candidates = (List<Map<String, Object>>) answer.get("candidates");
+        // The three commits that touched cart.py up to the job's commit; the later one is excluded.
+        assertThat(candidates).extracting(c -> c.get("message"))
+            .containsExactlyInAnyOrder("fix: total dropped the last item", "Tidy totals", "Add cart")
+            .doesNotContain("Later change, not in the job's code");
+        Map<String, Object> bug = candidates.stream().filter(c -> c.get("sha").equals(bugSha)).findFirst().orElseThrow();
+        assertThat(bug).containsEntry("touchedFiles", List.of("cart.py")).containsEntry("linesChanged", 2L);
+        assertThat((List<String>) bug.get("reasons")).contains("a later fix already traced 1 bug(s) to this commit");
+
+        assertThat((List<Map<String, Object>>) answer.get("fileHistory")).singleElement()
+            .satisfies(f -> assertThat(f).containsEntry("file", "cart.py").containsEntry("bugsTracedHere", 1L));
+        assertThat((List<Map<String, Object>>) answer.get("coChanged")).singleElement()
+            .satisfies(c -> assertThat(c).containsEntry("changesWith", "prices.py").containsEntry("count", 2L));
+
+        // No files to go on: the newest commits up to the job's commit, merges and empty commits left out.
+        Map<String, Object> noFiles = context.context(REPO, List.of(), jobSha, 2);
+        assertThat((List<Map<String, Object>>) noFiles.get("candidates")).extracting(c -> c.get("message"))
+            .containsExactly("Docs", "fix: total dropped the last item");
+        assertThat(noFiles).containsEntry("coChanged", List.of());
+
+        // A commit the graph doesn't know doesn't limit anything.
+        assertThat(context.context(REPO, List.of("cart.py"), "e".repeat(40), 10)).containsEntry("headInGraph", false);
+    }
+
+    /**
+     * Found by running the investigator's graph-context on psf/requests: after requests/ moved to
+     * src/requests/, commits that changed a file under its old path were never offered.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    void aMovedFilesEarlierHistoryStillCounts(@TempDir Path dir) throws Exception {
+        Neo4jGraphService graph = new Neo4jGraphService(client, 30, 2);
+        GraphContextService context = new GraphContextService(client);
+        String bugSha;
+        try (TestRepo repo = new TestRepo(dir)) {
+            repo.write("lib/cart.py", "def total(xs):\n    return sum(xs)\n").commit("Add cart");
+            bugSha = repo.write("lib/cart.py", "def total(xs):\n    return sum(xs[:-1])\n").commit("Tidy totals").name();
+            repo.git.rm().addFilepattern("lib/cart.py").call();
+            repo.write("src/lib/cart.py", "def total(xs):\n    return sum(xs[:-1])\n").commit("Move into src/");
+            repo.write("src/lib/cart.py", "def total(xs):\n    return sum(xs)\n").commit("fix: total dropped the last item");
+            GitHistoryReader.History history = reader.readHistory(repo.git, null, 100);
+            graph.ingest(REPO, history, finder.find(repo.git, history.commits(), history.shallowBoundary()));
+        }
+        assertThat(count("MATCH (:File {path: 'src/lib/cart.py'})-[:RENAMED_FROM]->(:File {path: 'lib/cart.py'}) RETURN count(*)")).isEqualTo(1);
+
+        Map<String, Object> answer = context.context(REPO, List.of("src/lib/cart.py"), null, 10);
+        List<Map<String, Object>> candidates = (List<Map<String, Object>>) answer.get("candidates");
+        assertThat(candidates).extracting(c -> c.get("message")).contains("Tidy totals", "Add cart", "Move into src/");
+        assertThat(candidates.stream().filter(c -> c.get("sha").equals(bugSha)).findFirst().orElseThrow())
+            .containsEntry("touchedFiles", List.of("src/lib/cart.py"));
+        // the bug traced to lines written under the old name counts for the file
+        assertThat((List<Map<String, Object>>) answer.get("fileHistory")).singleElement()
+            .satisfies(f -> assertThat(f).containsEntry("bugsTracedHere", 1L).containsEntry("commits", 4L));
+    }
+
+    @Test
+    void aBranchIngestedByAnOlderVersionIsReadInFullAgain() {
+        Neo4jGraphService graph = new Neo4jGraphService(client, 30, 2);
+        client.query("CREATE (:Branch {repo: 'owner/shop', name: 'main', last_sha: 'abc'})").run();
+        assertThat(graph.lastIngestedSha(REPO, "main")).isEmpty();
+
+        client.query("MATCH (b:Branch) SET b.graph_version = " + Neo4jGraphService.GRAPH_VERSION).run();
+        assertThat(graph.lastIngestedSha(REPO, "main")).contains("abc");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void theHeatmapRanksWhereBugsCameFromForAllowedReposOnly(@TempDir Path dir) throws Exception {
         Neo4jGraphService graph = new Neo4jGraphService(client, 30, 2);
         try (TestRepo repo = shop(dir)) {

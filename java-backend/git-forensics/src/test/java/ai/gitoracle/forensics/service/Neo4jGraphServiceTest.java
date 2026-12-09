@@ -26,7 +26,7 @@ class Neo4jGraphServiceTest {
             .containsEntry("bugFix", true).containsEntry("parents", List.of("pabcdef0123"))
             .containsEntry("outOfOrder", true);
         assertThat((List<?>) row.get("files")).singleElement()
-            .isEqualTo(Map.of("path", "src/A.java", "changeType", "MODIFY", "added", 1, "deleted", 1, "language", "Java"));
+            .isEqualTo(Map.of("path", "src/A.java", "oldPath", "src/A.java", "changeType", "MODIFY", "added", 1, "deleted", 1, "language", "Java"));
     }
 
     @Test

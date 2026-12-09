@@ -22,6 +22,7 @@ from shared.job_events import report_event, ERROR
 from shared.body_limit import BodySizeLimitMiddleware
 from shared.safe_paths import UnsafePathError, partition_safe, resolve_within, safe_read_text
 from shared.git_context import commit_diff
+from shared.file_refs import extract_file_paths_from_text
 from shared.clone_auth import fetch_clone_token, git_auth_env
 from shared.limits import PATCH_LINE_LIMIT, count_changed_lines
 from shared.repo_refs import InvalidRepoRefError, is_within_workspace_root, validate_branch, validate_repo_url
@@ -149,20 +150,13 @@ def build_unified_diff(repo_path: str, file_path: str, search: str, replace: str
     return diff_text if diff_text else None
 
 
-# Matches path-like tokens with a file extension, e.g. "backend/signaling/views.py"
-# or "views.py". Dashboard "Ask to Fix" jobs always send plan.affected_files=[] (see
+# Dashboard "Ask to Fix" jobs always send plan.affected_files=[] (see
 # DashboardController.triggerFix) — the fixer never got shown any source, so it was
 # asked to reproduce an exact verbatim block from a file it never saw, and rejected
 # every attempt. Confirmed live on job 97de3e96: instructions named the file
 # explicitly ("backend/signaling/views.py's health_check function") but nothing
-# read that file into context. Extract file paths straight out of the instructions.
-_FILE_PATH_RE = re.compile(r"[\w][\w\-./]*\.[A-Za-z0-9]{1,10}")
-
-
-def extract_file_paths_from_text(text: str) -> List[str]:
-    if not text:
-        return []
-    return list(dict.fromkeys(_FILE_PATH_RE.findall(text)))
+# read that file into context. extract_file_paths_from_text (shared/file_refs.py,
+# shared with the investigator) pulls file paths straight out of the instructions.
 
 
 # A retry used to be told only "your patch failed the tests", never which test or

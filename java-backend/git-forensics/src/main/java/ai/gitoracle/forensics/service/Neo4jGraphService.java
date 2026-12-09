@@ -44,6 +44,12 @@ public class Neo4jGraphService {
     private static final Logger logger = LoggerFactory.getLogger(Neo4jGraphService.class);
     static final int BATCH_SIZE = 200;
 
+    /**
+     * What an ingest writes. A branch ingested at a lower version is read in full again on its next
+     * sync. 2: RENAMED_FROM edges and MODIFIED on renamed files.
+     */
+    static final int GRAPH_VERSION = 2;
+
     /** Applied once per process before the first write: the graph must match what the writes MERGE on. */
     static final List<String> SCHEMA = List.of(
         // Commits used to be unique by SHA alone; MERGE on (repo, sha) would fail on a fork under it.
@@ -108,6 +114,16 @@ public class Neo4jGraphService {
         "MERGE (c)-[m:MODIFIED]->(f) " +
         "SET m.added = change.added, m.deleted = change.deleted, m.change_type = change.changeType";
 
+    // A move or rename links the file to its former path, so history under the old name still
+    // counts for the new one. On psf/requests (requests/ -> src/requests/), 6 of 7 bug introducers
+    // the graph-context missed had changed the file under its old path.
+    private static final String WRITE_RENAMES =
+        "UNWIND $rows AS row " +
+        "UNWIND [change IN row.files WHERE change.changeType = 'RENAME' AND change.oldPath <> change.path] AS change " +
+        "MATCH (f:File {repo: $repo, path: change.path}) " +
+        "MERGE (old:File {repo: $repo, path: change.oldPath}) " +
+        "MERGE (f)-[:RENAMED_FROM]->(old)";
+
     private static final String WRITE_BUG_LINKS =
         "UNWIND $links AS link " +
         "MATCH (introducer:Commit {repo: $repo, sha: link.introducer}) " +
@@ -142,12 +158,23 @@ public class Neo4jGraphService {
     /** The last commit ingested for this branch, if any. */
     public Optional<String> lastIngestedSha(String repo, String branch) {
         ensureSchema();
-        return neo4jClient.query("MATCH (b:Branch {repo: $repo, name: $branch}) RETURN b.last_sha AS sha")
+        return neo4jClient.query("MATCH (b:Branch {repo: $repo, name: $branch}) " +
+                "RETURN b.last_sha AS sha, coalesce(b.graph_version, 1) AS version")
             .bind(repo).to("repo")
             .bind(branch).to("branch")
             .fetch().one()
+            // Ingested by an older version of this code: what it wrote lacks something the
+            // queries now rely on (RENAMED_FROM, from version 2), so read the branch in full again.
+            .filter(row -> ((Number) row.get("version")).intValue() >= GRAPH_VERSION)
             .map(row -> row.get("sha"))
             .map(String::valueOf);
+    }
+
+    /** Whether any branch of this repository has been ingested. */
+    public boolean hasBeenIngested(String repo) {
+        ensureSchema();
+        return neo4jClient.query("MATCH (b:Branch {repo: $repo}) RETURN count(b) > 0 AS any")
+            .bind(repo).to("repo").fetchAs(Boolean.class).one().orElse(false);
     }
 
     /** Which of these commits the graph already has for this repository. */
@@ -173,6 +200,7 @@ public class Neo4jGraphService {
             if (!withEmail.isEmpty()) run(WRITE_AUTHORS_BY_EMAIL, repo, Map.of("rows", withEmail));
             if (!withoutEmail.isEmpty()) run(WRITE_AUTHORS_BY_NAME, repo, Map.of("rows", withoutEmail));
             run(WRITE_FILES, repo, Map.of("rows", batch));
+            run(WRITE_RENAMES, repo, Map.of("rows", batch));
         }
         for (List<Map<String, Object>> batch : batches(rows)) {
             run(WRITE_PARENTS, repo, Map.of("rows", batch));
@@ -195,7 +223,9 @@ public class Neo4jGraphService {
         }
 
         if (history.headSha() != null) {
-            neo4jClient.query("MERGE (b:Branch {repo: $repo, name: $branch}) SET b.last_sha = $sha, b.ingested_at = datetime()")
+            neo4jClient.query("MERGE (b:Branch {repo: $repo, name: $branch}) " +
+                    "SET b.last_sha = $sha, b.ingested_at = datetime(), b.graph_version = $version")
+                .bind(GRAPH_VERSION).to("version")
                 .bind(repo).to("repo")
                 .bind(history.branch()).to("branch")
                 .bind(history.headSha()).to("sha")
@@ -232,6 +262,7 @@ public class Neo4jGraphService {
             for (GitHistoryReader.FileChange f : c.files()) {
                 files.add(Map.of(
                     "path", f.path(),
+                    "oldPath", f.oldPath() == null ? f.path() : f.oldPath(),
                     "changeType", f.changeType(),
                     "added", f.added(),
                     "deleted", f.deleted(),
