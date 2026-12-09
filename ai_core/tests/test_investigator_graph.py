@@ -107,9 +107,38 @@ def test_when_the_model_names_nothing_real_the_graphs_top_candidates_stand(repo,
 
     result = _run(path)
 
+    # The trace's line 2 was last written by the bug commit: blame is the first fallback,
+    # and the graph's (same) candidate isn't repeated.
+    shas = [c.commit_sha for c in result.ranked_causes]
+    assert shas[0] == bug and len(shas) == len(set(shas))
+    assert result.ranked_causes[0].reasoning.startswith("Last changed the code at the stack trace's lines: shop/cart.py:")
+    assert result.affected_files == ["shop/cart.py"]   # nothing valid from the model: the report's file
+
+
+def test_without_line_numbers_the_graphs_candidates_are_the_fallback(repo, harness, monkeypatch):
+    path, bug = repo
+    _, state = harness
+    monkeypatch.setattr(inv, "TRACE_FOR_TEST", None, raising=False)
+    state["graph"] = {"candidates": [{"sha": bug, "message": "Tidy totals", "author": "T", "score": 0.8,
+                                      "reasons": ["touched shop/cart.py"]}]}
+    state["answer"] = _answer("0" * 40, files=())
+    req = inv.InvestigationRequest(tenant_id="t", repo_path=str(path), bug_description="shop/cart.py totals are short by one",
+                                   affected_files=[], job_id="j", repo_url="https://github.com/o/shop")
+    result = asyncio.run(inv.investigate(req))
     assert [c.commit_sha for c in result.ranked_causes] == [bug]
     assert result.ranked_causes[0].reasoning.startswith("Ranked by the repository graph")
-    assert result.affected_files == ["shop/cart.py"]   # nothing valid from the model: the report's file
+
+
+def test_the_stack_traces_commits_are_shown_and_accepted_even_outside_the_graphs_list(repo, harness):
+    path, bug = repo
+    seen, state = harness
+    state["graph"] = {"candidates": [{"sha": "f" * 40, "message": "unrelated", "author": "X", "score": 0.9, "reasons": []}]}
+    state["answer"] = _answer(bug)
+    result = _run(path)
+    assert "Commits that last changed the code at and just before the stack trace's lines" in seen["prompts"][0]
+    assert f"- {bug} | shop/cart.py:2-2 (frame line 2)" in seen["prompts"][0]
+    assert [c.commit_sha for c in result.ranked_causes] == [bug]
+    assert seen["events"][-1][1]["details"]["stack_trace_commits"][0] == bug
 
 
 def test_without_a_graph_it_uses_git_log_and_still_drops_invented_shas(repo, harness):

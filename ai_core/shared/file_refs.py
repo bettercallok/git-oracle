@@ -153,3 +153,51 @@ def report_files(files: List[str], *texts: str, limit: int = MAX_FILES) -> List[
         if f not in found and len(found) < limit:
             found.append(f)
     return found
+
+
+_TEST_PATH_RE = re.compile(
+    r"(?i)(^|/)(tests?|__tests__|spec)/|(^|/)test_[^/]*$|_test\.[^/.]+$|\.(test|spec)\.[jt]sx?$"
+    r"|(?-i:(Test|Tests|IT)\.(java|kt|scala|groovy))$")
+
+
+def is_test_path(path: str) -> bool:
+    """Whether a path looks like a test file (same rules as git-forensics' BugIntroducerFinder)."""
+    return bool(_TEST_PATH_RE.search(path or ""))
+
+
+def related_tests(files: List[str], tracked: List[str], co_changed: Iterable[dict] = (), limit: int = 2) -> List[str]:
+    """Test files for `files`: first those the repository graph says usually change with them,
+    then by name (FooTest.java, test_foo.py, foo_test.go, foo.test.ts, foo.spec.js, ...).
+    Never one of `files` themselves."""
+    tracked_set = set(tracked)
+    out: List[str] = []
+
+    def add(path: str) -> None:
+        if path in tracked_set and path not in files and path not in out and is_test_path(path):
+            out.append(path)
+
+    for pair in co_changed:
+        if pair.get("file") in files:
+            add(str(pair.get("changesWith") or ""))
+    for f in files:
+        base = f.rsplit("/", 1)[-1]
+        stem, _, ext = base.rpartition(".")
+        if not stem:
+            continue
+        names = {f"{stem}Test", f"{stem}Tests", f"{stem}IT", f"test_{stem}", f"{stem}_test", f"{stem}.test", f"{stem}.spec"}
+        for t in tracked:
+            t_stem, _, t_ext = t.rsplit("/", 1)[-1].rpartition(".")
+            # Same language too: "cart.ts" is not tested by "cart_test.go".
+            if t_stem in names and _language(t_ext) == _language(ext):
+                add(t)
+    return out[:limit]
+
+
+_LANGUAGE_FAMILIES = {"js": "js", "jsx": "js", "mjs": "js", "cjs": "js", "ts": "js", "tsx": "js",
+                      "java": "jvm", "kt": "jvm", "kts": "jvm", "scala": "jvm", "groovy": "jvm",
+                      "c": "c", "h": "c", "cc": "c", "cpp": "c", "hpp": "c", "cxx": "c"}
+
+
+def _language(ext: str) -> str:
+    ext = ext.lower()
+    return _LANGUAGE_FAMILIES.get(ext, ext)

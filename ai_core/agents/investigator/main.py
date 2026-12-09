@@ -19,7 +19,8 @@ from shared.job_events import report_event
 from shared.body_limit import BodySizeLimitMiddleware
 from shared.file_refs import report_files, resolve_references, tracked_files
 from shared.git_context import commit_diff
-from shared.graph_context import fetch_graph_context
+from shared.graph_context import fetch_graph_context, format_file_notes
+from shared.line_blame import blame_frames, frame_lines
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -79,6 +80,7 @@ def get_recent_commits(repo_path: str, files: List[str], max_commits: int = 10) 
 
 _SHA_RE = re.compile(r"^[0-9a-fA-F]{7,40}$")
 TOP_DIFFS = 4
+MAX_BLAMED = 4
 
 
 def _git_lines(repo_path: str, *args: str) -> List[str]:
@@ -118,18 +120,6 @@ def candidate_table(candidates: List[Dict[str, Any]]) -> str:
     return "\n".join(rows)
 
 
-def graph_notes(graph: Dict[str, Any]) -> str:
-    notes = []
-    for f in graph.get("fileHistory") or []:
-        notes.append(f"- {f.get('file')}: {f.get('commits')} commit(s), "
-                     f"{f.get('bugsTracedHere')} earlier bug(s) traced to lines in this file")
-    co = graph.get("coChanged") or []
-    if co:
-        notes.append("Files that usually change together with them (they may need the same fix):")
-        notes.extend(f"- {c.get('file')} <-> {c.get('changesWith')} ({c.get('count')} commits)" for c in co[:8])
-    return "\n".join(notes)
-
-
 def resolve_sha(sha: str, allowed: Dict[str, Any]) -> Optional[str]:
     """The full SHA in `allowed` that `sha` names (full or a unique 7+ prefix), else None."""
     sha = (sha or "").strip().lower()
@@ -142,10 +132,11 @@ def resolve_sha(sha: str, allowed: Dict[str, Any]) -> Optional[str]:
 
 
 def validate_causes(result: InvestigationResult, allowed: Dict[str, Dict[str, Any]],
-                    graph_candidates: List[Dict[str, Any]]) -> Tuple[List[CausalCandidate], int]:
+                    fallback: List[Dict[str, Any]]) -> Tuple[List[CausalCandidate], int]:
     """Keep only causes that name a real commit we offered (or that git knows), with the
     real author and message; drop invented SHAs. When none survive, fall back to the
-    graph's own top candidates. Returns (causes, how many were dropped)."""
+    evidence's own order (stack-trace blame, then the graph). Returns (causes, how many
+    were dropped)."""
     kept: List[CausalCandidate] = []
     dropped = 0
     for cause in result.ranked_causes:
@@ -161,12 +152,16 @@ def validate_causes(result: InvestigationResult, allowed: Dict[str, Dict[str, An
             causal_effect_score=max(0.0, min(1.0, cause.causal_effect_score)),
             reasoning=cause.reasoning,
         ))
-    if not kept and graph_candidates:
-        for c in graph_candidates[:3]:
+    if not kept:
+        for c in fallback:
+            if len(kept) >= 3:
+                break
+            if any(k.commit_sha == c["sha"] for k in kept):
+                continue
             kept.append(CausalCandidate(
                 commit_sha=c["sha"], author=c.get("author", ""), message=c.get("message", ""),
                 causal_effect_score=float(c.get("score") or 0.0),
-                reasoning="Ranked by the repository graph: " + "; ".join(c.get("reasons") or []),
+                reasoning=c.get("fallback_reason") or ("Ranked by the repository graph: " + "; ".join(c.get("reasons") or [])),
             ))
     return kept, dropped
 
@@ -198,10 +193,25 @@ async def investigate(request: InvestigationRequest):
         head_sha=head, files=seeds, job_id=request.job_id)
     graph_candidates = [c for c in (graph or {}).get("candidates", []) if _SHA_RE.match(str(c.get("sha", "")))]
 
+    # 3. Who last wrote the lines the stack trace points at, however long ago.
+    frames = frame_lines(request.bug_description, tracked or [])
+    blamed = await asyncio.to_thread(blame_frames, request.repo_path, head or "HEAD", frames) if frames else []
+    blamed = blamed[:MAX_BLAMED]
+    for b in blamed:
+        b["score"] = 0.0
+        b["fallback_reason"] = "Last changed the code at the stack trace's lines: " + "; ".join(b["where"])
+    blame_text = ""
+    if blamed:
+        blame_text = ("Commits that last changed the code at and just before the stack trace's lines "
+                      "(git blame at the job's commit; sha | where | author | subject):\n" + "\n".join(
+                          f"- {b['sha']} | {', '.join(b['where'])} | {b['author']} | {b['message']}" for b in blamed)
+                      + "\n\n")
+
     if graph_candidates:
         allowed: Dict[str, Dict[str, Any]] = {c["sha"].lower(): c for c in graph_candidates}
         diffs = []
-        for c in graph_candidates[:TOP_DIFFS]:
+        shown = graph_candidates[:TOP_DIFFS] + [b for b in blamed if b["sha"].lower() not in allowed][:2]
+        for c in shown:
             diff = await asyncio.to_thread(commit_diff, request.repo_path, c["sha"], c.get("touchedFiles") or seeds, 1500)
             if diff:
                 diffs.append(diff)
@@ -209,11 +219,11 @@ async def investigate(request: InvestigationRequest):
             "Candidate commits, chosen and pre-scored from the repository graph "
             "(sha | date | author | subject | score | why):\n"
             f"{candidate_table(graph_candidates)}\n\n"
-            f"{graph_notes(graph or {})}\n\n"
+            f"{format_file_notes(graph)}\n\n"
             "What the top candidates changed:\n" + ("\n\n".join(diffs) or "Not available.")
         )
         instruction = (
-            "Pick at most the 3 commits from the candidate list above that most likely introduced the bug, "
+            "Pick at most the 3 commits from the candidate list (or the stack-trace commits) above that most likely introduced the bug, "
             "most likely first. Use only SHAs from that list, copied in full. The graph's score is a prior, "
             "not the answer: the diffs and the bug description decide. Commit messages can be wrong: "
             "a commit titled as a fix or a refactor can still be the cause."
@@ -223,10 +233,13 @@ async def investigate(request: InvestigationRequest):
         evidence = "Recent Git History:\n" + get_recent_commits(request.repo_path, seeds)[:8000]
         instruction = (
             "Analyze the git history and determine which commits (at most 3, most likely first) introduced "
-            "the bug. Use only full commit SHAs that appear in the history above."
+            "the bug. Use only full commit SHAs that appear in the history (or the stack-trace commits) above."
         )
+    for b in blamed:
+        allowed.setdefault(b["sha"].lower(), b)
+    evidence = blame_text + evidence
 
-    # 3. Prompt
+    # 4. Prompt
     base_prompt, prompt_version = await fetch_prompt_versioned(
         "investigator",
         "You are the GitOracle Investigator Agent. A bug has been reported."
@@ -248,7 +261,7 @@ List in affected_files the repository paths that need to change.
         {"role": "user", "content": prompt_text}
     ]
 
-    # 4. Call LLM (Layer 3b)
+    # 5. Call LLM (Layer 3b)
     try:
         result = await llm_structured(
             messages=messages,
@@ -269,9 +282,9 @@ List in affected_files the repository paths that need to change.
         logger.error(f"Investigation failed: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
-    # 5. Keep the answer to real commits and files. The model used to name
+    # 6. Keep the answer to real commits and files. The model used to name
     #    commits that don't exist (confirmed live), which then became rootCommit.
-    causes, dropped = validate_causes(result, allowed, graph_candidates)
+    causes, dropped = validate_causes(result, allowed, blamed + graph_candidates)
     if dropped:
         logger.warning(f"Job {request.job_id}: dropped {dropped} cause(s) naming commits that weren't offered")
     result.ranked_causes = causes
@@ -281,7 +294,8 @@ List in affected_files the repository paths that need to change.
         (f"Repository graph offered {len(graph_candidates)} candidate commit(s)"
          + (" (synced first)" if (graph or {}).get("synced") else "")
          if graph_candidates else "No repository graph context; ranked from git log"),
-        details={"files_from_report": seeds, "graph": bool(graph_candidates), "dropped_causes": dropped},
+        details={"files_from_report": seeds, "graph": bool(graph_candidates), "dropped_causes": dropped,
+                 "stack_trace_commits": [b["sha"] for b in blamed]},
     )
     return result
 

@@ -76,3 +76,19 @@ async def fetch_graph_context(
         logger.warning(f"Graph context for job {job_id} had no candidate list")
         return None
     return data
+
+
+def format_file_notes(graph: Optional[Dict[str, Any]], max_co_changed: int = 8) -> str:
+    """The graph's history of the requested files, and what usually changes with them, as prompt text."""
+    if not graph:
+        return ""
+    notes = []
+    for f in graph.get("fileHistory") or []:
+        notes.append(f"- {f.get('file')}: {f.get('commits')} commit(s), "
+                     f"{f.get('bugsTracedHere')} earlier bug(s) traced to lines in this file")
+    co = graph.get("coChanged") or []
+    if co:
+        notes.append("Files that usually change together with them:")
+        notes.extend(f"- {c.get('file')} <-> {c.get('changesWith')} ({c.get('count')} commits)"
+                     for c in co[:max_co_changed])
+    return "\n".join(notes)

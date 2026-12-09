@@ -22,7 +22,8 @@ from shared.job_events import report_event, ERROR
 from shared.body_limit import BodySizeLimitMiddleware
 from shared.safe_paths import UnsafePathError, partition_safe, resolve_within, safe_read_text
 from shared.git_context import commit_diff
-from shared.file_refs import extract_file_paths_from_text
+from shared.file_refs import extract_file_paths_from_text, related_tests, tracked_files
+from shared.graph_context import fetch_graph_context
 from shared.clone_auth import fetch_clone_token, git_auth_env
 from shared.limits import PATCH_LINE_LIMIT, count_changed_lines
 from shared.repo_refs import InvalidRepoRefError, is_within_workspace_root, validate_branch, validate_repo_url
@@ -66,6 +67,7 @@ class FixerRequest(BaseModel):
     repo_url: Optional[str] = None             # https://github.com/<owner>/<repo> to clone; anything else is ignored (see shared/repo_refs)
     branch: Optional[str] = None               # Branch to check out; None/empty = repo's default branch
     root_commit: Optional[str] = None          # Investigator's top suspect; its diff is shown to the model
+    base_commit: Optional[str] = None          # The job's commit, for the repository graph (earlier fixes, tests)
 
 class PatchOutput(BaseModel):
     diff: str                   # unified diff format
@@ -243,6 +245,56 @@ def _clip(text: str, limit: int = 1200) -> str:
     return text if len(text) <= limit else text[:limit] + "\n[...truncated]"
 
 
+MAX_PAST_FIXES = 2
+TEST_CONTEXT_CHARS = 3000
+
+
+async def repository_context(request: FixerRequest, src_path: str, affected_files: List[str]) -> str:
+    """Two things from the repository's own history, shown before the first attempt:
+    how earlier bugs in these files were fixed (the repository graph's BUG_FIXED_BY fixes,
+    so a patch follows the codebase's own conventions), and the tests that exercise these
+    files (read-only: the edit must keep them passing). Empty when there are none or the
+    graph is unavailable; never blocks the fix."""
+    if not affected_files:
+        return ""
+    head = request.base_commit or ""
+    graph = await fetch_graph_context(
+        repo_url=request.repo_url or "", tenant_id=request.tenant_id, branch=request.branch or "",
+        head_sha=head, files=affected_files, limit=1, job_id=request.job_id)
+    out = ""
+
+    fixes: List[str] = []
+    for past in (graph or {}).get("pastFixes") or []:
+        sha = str(past.get("sha") or "")
+        if len(fixes) >= MAX_PAST_FIXES or not sha or sha == (request.root_commit or ""):
+            continue
+        diff = await asyncio.to_thread(commit_diff, src_path, sha, [str(past.get("pathThen") or past.get("file") or "")], 1200)
+        if diff:
+            fixes.append(diff)
+    if fixes:
+        out += ("\nEarlier Bug Fixes in These Files (how this codebase fixes bugs here — not this bug):\n"
+                + "\n\n".join(fixes) + "\n")
+
+    tracked = await asyncio.to_thread(tracked_files, src_path) or []
+    tests = related_tests(affected_files, tracked, (graph or {}).get("coChanged") or [])
+    blocks: List[str] = []
+    for test in tests:
+        try:
+            text = safe_read_text(src_path, test)
+        except (UnsafePathError, OSError, UnicodeDecodeError):
+            continue
+        if len(text) > TEST_CONTEXT_CHARS:
+            text = text[:TEST_CONTEXT_CHARS] + "\n[...test file truncated]"
+        blocks.append(f"--- {test} ---\n{text}")
+    if blocks:
+        out += ("\nTests That Exercise This Code (read-only: do not edit them; your change must keep them passing):\n"
+                + "\n".join(blocks) + "\n")
+    if fixes or blocks:
+        await report_event(request.job_id, "fixer", "Shown earlier fixes and tests from the repository",
+                           details={"earlier_fixes": len(fixes), "tests": tests})
+    return out
+
+
 @app.post("/fix", response_model=PatchResult)
 async def execute_fix(request: FixerRequest):
     logger.info(f"Starting ReAct loop for job {request.job_id} in {request.repo_path}")
@@ -412,6 +464,7 @@ async def execute_fix(request: FixerRequest):
     if facts:
         facts += ("\nThe blueprint is guidance; the change and the failing tests above are facts. "
                   "Where they disagree, follow the facts — your edit must make those tests pass.\n")
+    facts += await repository_context(request, local_src_path, affected_files)
 
     # ReAct Loop (Up to 3 attempts to save time during testing, normally 5)
     for attempt in range(3):
@@ -634,6 +687,7 @@ async def handle_fix_job(payload: dict):
         repo_url=repo_url if repo_url else None,
         branch=branch,
         root_commit=payload.get("root_commit") or None,
+        base_commit=payload.get("base_commit") or None,
     )
     
     try:

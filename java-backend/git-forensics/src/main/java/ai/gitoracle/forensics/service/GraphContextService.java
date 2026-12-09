@@ -20,6 +20,9 @@ public class GraphContextService {
     /** Candidates fetched before scoring; the newest commits touching the files, or the repository. */
     static final int POOL = 40;
 
+    /** Earlier fixes returned per file. */
+    static final int PAST_FIXES_PER_FILE = 3;
+
     // Only commits in the job's history: ancestors of its commit along PARENT_OF (the commit
     // included). A timestamp cut-off alone offered other branches' commits: on the golden eval,
     // case5's candidates were mostly the other cases' bug commits, all on sibling branches of the
@@ -68,6 +71,21 @@ public class GraphContextService {
         "WITH c ORDER BY c.timestamp DESC LIMIT $pool " +
         "OPTIONAL MATCH (c)-[m:MODIFIED]->(:File) " +
         "WITH c, [] AS touched, sum(coalesce(m.added, 0) + coalesce(m.deleted, 0)) AS churn " + CANDIDATE_SUFFIX;
+
+    /**
+     * Earlier bug fixes to each file (under any of its former paths): fix commits that a traced bug
+     * links to (BUG_FIXED_BY), newest first, only from the job's history. The fixer shows how they
+     * were fixed, so a patch follows the codebase's own conventions for that kind of change.
+     */
+    static final String PAST_FIXES =
+        LINEAGE +
+        "MATCH (fix:Commit {repo: $repo})-[:MODIFIED]->(f) " +
+        "WHERE EXISTS { (:Commit)-[:BUG_FIXED_BY]->(fix) } AND fix.timestamp IS NOT NULL " +
+        "  AND fix.timestamp.epochMillis <= $before AND ($ancestors IS NULL OR fix.sha IN $ancestors) " +
+        "WITH asked, fix, f.path AS pathThen ORDER BY fix.timestamp DESC " +
+        "WITH asked, collect({sha: fix.sha, message: fix.message_short, timestamp: toString(fix.timestamp), path: pathThen})[0..$perFile] AS fixes " +
+        "UNWIND fixes AS fix " +
+        "RETURN asked AS file, fix.sha AS sha, fix.message AS message, fix.timestamp AS timestamp, fix.path AS pathThen";
 
     static final String FILE_HISTORY =
         "UNWIND $files AS path " +
@@ -156,6 +174,13 @@ public class GraphContextService {
             return m;
         }).toList());
         out.put("coChanged", known.isEmpty() ? List.of() : rows(CO_CHANGED, Map.of("repo", repo, "files", known)));
+        if (known.isEmpty()) {
+            out.put("pastFixes", List.of());
+        } else {
+            Map<String, Object> fixParams = new java.util.HashMap<>(params);
+            fixParams.put("perFile", PAST_FIXES_PER_FILE);
+            out.put("pastFixes", rows(PAST_FIXES, fixParams));
+        }
         return out;
     }
 

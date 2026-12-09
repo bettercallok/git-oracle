@@ -17,6 +17,7 @@ from shared.internal_auth import require_internal_token
 from shared.job_events import report_event
 from shared.body_limit import BodySizeLimitMiddleware
 from shared.git_context import commit_diff
+from shared.graph_context import fetch_graph_context, format_file_notes
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -55,6 +56,8 @@ class PlannerRequest(BaseModel):
     investigation_result: InvestigationResult
     job_id: str = "debug-job"
     repo_url: str = ""          # memory is keyed by repository, not by the job's workspace path
+    branch: str = ""            # with base_commit, for the repository graph (shared/graph_context.py)
+    base_commit: str = ""
 
 class PlannerOutput(BaseModel):
     strategy: FixStrategy
@@ -91,6 +94,20 @@ async def create_plan(request: PlannerRequest):
     top_cause = request.investigation_result.ranked_causes[0] if request.investigation_result.ranked_causes else None
     bug_change = commit_diff(request.repo_path, top_cause.commit_sha if top_cause else None,
                              request.investigation_result.affected_files)
+    # What the repository graph knows about these files: their bug history, and which files
+    # usually change with them. Context only: a related file joins affected_files (which
+    # becomes the guardrails allow-list) only if the planner decides the fix must change it.
+    graph = await fetch_graph_context(
+        repo_url=request.repo_url, tenant_id=request.tenant_id, branch=request.branch,
+        head_sha=request.base_commit, files=request.investigation_result.affected_files[:10],
+        limit=1, job_id=request.job_id)
+    file_notes = format_file_notes(graph)
+    history_block = (f"""
+Repository History for These Files (from the repository graph):
+{file_notes}
+Files that usually change together with the affected ones are listed so you can judge whether this fix
+needs them too. Put one in affected_files only if the fix must change it.
+""" if file_notes else "")
     prompt_text = f"""
 {base_prompt}
 
@@ -107,7 +124,7 @@ What the Top Suspect Commit Changed (the actual diff — base the plan on it; do
 
 Architectural Rules for this Repository (MUST OBEY):
 {architectural_rules}
-
+{history_block}
 Generate a strict plan. You must pick exactly one FixStrategy.
 Be very specific about which functions need to change, using the names that appear in the code above.
 If the diff shows the bug being introduced, say in 'reasoning' exactly which change to undo or correct,
@@ -193,6 +210,8 @@ async def handle_planner_job(payload: dict):
         investigation_result=investigation,
         job_id=job_id,
         repo_url=payload.get("repo_url", "") or "",
+        branch=branch,
+        base_commit=base_commit,
     )
     
     try:
@@ -224,6 +243,8 @@ async def handle_planner_job(payload: dict):
             # The investigator's top suspect, so the fixer can read the same
             # bug-introducing diff the plan was based on.
             "root_commit": investigation.ranked_causes[0].commit_sha if investigation.ranked_causes else "",
+            # The job's commit, for the fixer's repository-graph context (earlier fixes, tests).
+            "base_commit": base_commit,
         }
         await producer.publish(topics.JOB_FIX, fix_payload)
         logger.info(f"Published job.events.fix for job {job_id}")

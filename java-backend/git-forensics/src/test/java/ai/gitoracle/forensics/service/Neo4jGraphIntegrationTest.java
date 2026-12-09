@@ -218,11 +218,16 @@ class Neo4jGraphIntegrationTest {
         assertThat((List<Map<String, Object>>) answer.get("coChanged")).singleElement()
             .satisfies(c -> assertThat(c).containsEntry("changesWith", "prices.py").containsEntry("count", 2L));
 
+        // The earlier fix to cart.py, for the fixer to see how bugs here get fixed.
+        assertThat((List<Map<String, Object>>) answer.get("pastFixes")).singleElement()
+            .satisfies(f -> assertThat(f).containsEntry("file", "cart.py")
+                .containsEntry("message", "fix: total dropped the last item").containsEntry("pathThen", "cart.py"));
+
         // No files to go on: the newest commits up to the job's commit, merges and empty commits left out.
         Map<String, Object> noFiles = context.context(REPO, List.of(), jobSha, 2);
         assertThat((List<Map<String, Object>>) noFiles.get("candidates")).extracting(c -> c.get("message"))
             .containsExactly("Docs", "fix: total dropped the last item");
-        assertThat(noFiles).containsEntry("coChanged", List.of());
+        assertThat(noFiles).containsEntry("coChanged", List.of()).containsEntry("pastFixes", List.of());
 
         // A commit the graph doesn't know doesn't limit anything.
         assertThat(context.context(REPO, List.of("cart.py"), "e".repeat(40), 10)).containsEntry("headInGraph", false);
@@ -284,7 +289,8 @@ class Neo4jGraphIntegrationTest {
         assertThat(candidates).extracting(c -> c.get("message")).contains("Tidy totals", "Add cart", "Move into src/");
         assertThat(candidates.stream().filter(c -> c.get("sha").equals(bugSha)).findFirst().orElseThrow())
             .containsEntry("touchedFiles", List.of("src/lib/cart.py"));
-        // the bug traced to lines written under the old name counts for the file
+        // the fix after the move is a past fix of the file; the bug traced to lines written under
+        // the old name counts for the file
         assertThat((List<Map<String, Object>>) answer.get("fileHistory")).singleElement()
             .satisfies(f -> assertThat(f).containsEntry("bugsTracedHere", 1L).containsEntry("commits", 4L));
     }
