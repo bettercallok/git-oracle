@@ -274,7 +274,7 @@ export default function JobDetail() {
         </ol>
       </div>
 
-      <div className="metric-strip metric-strip-4" aria-label="Job facts">
+      <div className="metric-strip metric-strip-4 metric-facts" aria-label="Job facts">
         <Metric label="Root cause" value={job.rootCommit ? shortSha(job.rootCommit) : 'Not identified'}
                 detail={job.rootCommit && job.causalScore != null ? `Causal score ${job.causalScore.toFixed(2)}` : 'Set when the investigator ranks commits'} />
         <Metric label="Base commit" value={job.baseCommit ? shortSha(job.baseCommit) : '—'} detail="HEAD when the repo was cloned" />

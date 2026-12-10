@@ -1,4 +1,3 @@
-import { motion } from 'framer-motion';
 import { Flame, Users, DatabaseZap } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '../api/client';
@@ -26,7 +25,11 @@ const fetchRiskData = async (): Promise<RiskData> => {
   return data;
 };
 
-const HEAT_ORDER = { critical: 0, high: 1, medium: 2, low: 3 } as const;
+const HEAT_ORDER: Record<string, number> = { critical: 0, high: 1, medium: 2, low: 3 };
+const HEAT_LEVELS = ['low', 'medium', 'high', 'critical'] as const;
+/** A level the server sends that this page doesn't know is shown as unknown, not as low. */
+const heatOf = (heat: string) => ((HEAT_LEVELS as readonly string[]).includes(heat) ? heat : 'unknown');
+const heatLabel = (heat: string) => (heat === 'unknown' ? 'Unknown' : heat[0].toUpperCase() + heat.slice(1));
 
 const riskLevel = (rate: number) =>
   rate > 0.12 ? { label: 'High', badge: 'badge-danger', color: 'var(--danger)' }
@@ -64,7 +67,7 @@ export default function RiskHeatmap() {
     );
   }
 
-  const files = [...data.files].sort((a, b) => HEAT_ORDER[a.heat] - HEAT_ORDER[b.heat] || b.bugs - a.bugs);
+  const files = [...data.files].sort((a, b) => (HEAT_ORDER[a.heat] ?? 9) - (HEAT_ORDER[b.heat] ?? 9) || b.bugs - a.bugs);
   const developers = [...data.developers].sort((a, b) => b.bugRate - a.bugRate);
   const maxRate = Math.max(0.01, ...developers.map(d => d.bugRate));
 
@@ -78,32 +81,30 @@ export default function RiskHeatmap() {
             <div className="card-title"><Flame size={16} /> Files by bug count</div>
             <div className="card-subtitle">Hottest first. Hover a file to see its full path.</div>
           </div>
-          <div className="heat-legend">
-            {(['low', 'medium', 'high', 'critical'] as const).map(h => (
-              <span key={h} className={`heat-${h}`} style={{ background: 'none', border: 0, boxShadow: 'none' }}>
-                <i /> {h[0].toUpperCase() + h.slice(1)}
-              </span>
+          <ul className="heat-legend" aria-label="Risk levels">
+            {[...HEAT_LEVELS, 'unknown'].map(h => (
+              <li key={h} className={`heat-${h}`} style={{ background: 'none', border: 0, boxShadow: 'none' }}>
+                <i aria-hidden="true" /> {heatLabel(h)}
+              </li>
             ))}
-          </div>
+          </ul>
         </div>
         {files.length === 0 ? (
           <EmptyState icon={<Flame size={20} />} title="No file history yet" description="Files appear here once a bug fix in an allowed repository has been traced back to the commit that introduced the bug." />
         ) : (
-          <div className="heatmap-grid">
-            {files.map((f, i) => (
-              <motion.div
-                key={f.file}
-                initial={{ opacity: 0, y: 4 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: Math.min(i, 30) * 0.015 }}
-                className={`heatmap-cell heat-${f.heat}`}
-                title={f.file}
-              >
-                <div className="file-name">{f.file}</div>
-                <div className="bug-count">{f.bugs}<span className="bug-unit">{f.bugs === 1 ? 'bug' : 'bugs'}</span></div>
-              </motion.div>
-            ))}
-          </div>
+          <ul className="heatmap-grid">
+            {files.map(f => {
+              const heat = heatOf(f.heat);
+              return (
+                <li key={f.file} className={`heatmap-cell heat-${heat}`} title={f.file}>
+                  <div className="file-name">{f.file}</div>
+                  <div className="bug-count">{f.bugs}<span className="bug-unit">{f.bugs === 1 ? 'bug' : 'bugs'}</span></div>
+                  {/* The level in words as well as colour. */}
+                  <div className="heat-word">{heatLabel(heat)} risk</div>
+                </li>
+              );
+            })}
+          </ul>
         )}
       </div>
 
@@ -121,10 +122,10 @@ export default function RiskHeatmap() {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Author</th>
-                  <th className="num">Commits</th>
-                  <th style={{ width: '34%' }}>Bug rate</th>
-                  <th>Risk</th>
+                  <th scope="col">Author</th>
+                  <th scope="col" className="num">Commits</th>
+                  <th scope="col" style={{ width: '34%' }}>Bug rate</th>
+                  <th scope="col">Risk</th>
                 </tr>
               </thead>
               <tbody>

@@ -51,7 +51,7 @@ export default function DeveloperGuide() {
           <li>Ask an admin of your organisation to invite your GitHub username. An invitation lasts 7 days.</li>
           <li>Open the dashboard and click <strong>Sign in with GitHub</strong>.</li>
           <li>On <strong>Repositories</strong>, an owner connects your GitHub account or organisation, then an admin chooses which repositories to allow.</li>
-          <li>Go to <strong>Ask to fix</strong> and describe a bug.</li>
+          <li>On <strong>Jobs</strong>, click <strong>Ask to fix</strong> and describe a bug. Anything that needs your decision shows under <strong>Needs review</strong>.</li>
         </ol>
       </Section>
 
@@ -94,7 +94,7 @@ OPENAI_API_KEY=<your provider key>`}</Code>
           Point <Inline>LLM_BASE_URL</Inline> at your server's full chat-completions URL, such as{' '}
           <Inline>http://localhost:11434/v1/chat/completions</Inline> for Ollama, and set <Inline>LLM_MODEL_NAME</Inline>.
           Blank <Inline>OPENAI_API_KEY</Inline> so your cloud key isn't sent there, and leave <Inline>LLM_FALLBACK_BASE_URL</Inline> unset
-          so your code never goes to the cloud. Restart, then check the <strong>System status</strong> page.
+          so your code never goes to the cloud. Restart, then check <strong>System → System status</strong> in the dashboard's header.
         </p>
 
         <h3 className="guide-subheading">To open real pull requests</h3>
@@ -119,7 +119,7 @@ OPENAI_API_KEY=<your provider key>`}</Code>
             <thead><tr><th>Method</th><th>Best for</th><th>How to get it</th></tr></thead>
             <tbody>
               <tr><td><strong>Sign in with GitHub</strong></td><td>People using the dashboard</td><td>An organisation admin invites your GitHub account, with a role: viewer, member, admin or owner.</td></tr>
-              <tr><td><strong>API key</strong></td><td>Scripts and CI</td><td>Create one on the <strong>API keys</strong> page after signing in. It's shown only once.</td></tr>
+              <tr><td><strong>API key</strong></td><td>Scripts and CI</td><td>Create one under <strong>Organisation → API keys</strong> after signing in. It's shown only once.</td></tr>
               <tr><td><strong>Bootstrap key</strong></td><td>Your own copy, before GitHub sign-in is set up</td><td><Inline>GITORACLE_API_KEY</Inline> in your <Inline>.env</Inline>. Turn it off before hosting.</td></tr>
             </tbody>
           </table>
@@ -132,7 +132,11 @@ OPENAI_API_KEY=<your provider key>`}</Code>
 
       <Section id="jobs" title="Ways to start a job">
         <h3 className="guide-subheading">Dashboard</h3>
-        <p>Use <strong>Ask to fix</strong> to describe a bug in plain English and choose whether it investigates first.</p>
+        <p>
+          Click <strong>Ask to fix</strong> on the Jobs page (or in the header) to describe a bug in plain English and choose whether it
+          investigates first. <strong>More options</strong> opens the full form, which can also pick a branch and the repository to open the
+          pull request on. Escalated jobs wait under <strong>Escalations</strong> for someone to approve or reject them.
+        </p>
 
         <h3 className="guide-subheading">HTTP API</h3>
         <Code>{`curl -X POST http://localhost:8080/api/v1/trigger \\
@@ -159,7 +163,7 @@ OPENAI_API_KEY=<your provider key>`}</Code>
 
         <h3 className="guide-subheading">Webhook simulator</h3>
         <p>
-          Admins can use this dashboard page to simulate a failed Actions run and test the whole pipeline. It starts a real job on an allowed repository.
+          Platform admins can use <strong>System → Webhook simulator</strong> to simulate a failed Actions run and test the whole pipeline. It starts a real job on an allowed repository.
         </p>
 
         <h3 className="guide-subheading">Command line</h3>

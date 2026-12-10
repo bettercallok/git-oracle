@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
+import { reveal } from '../utils/motion';
 import { Play, RotateCcw, CheckCircle2, XCircle, Loader2, Webhook, TerminalSquare } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -22,13 +23,13 @@ export default function Simulator() {
   const { isPlatformAdmin } = useAuth();
   const { activeRepo } = useRepos();
   const defaultRepo = activeRepo?.fullName ?? '<owner>/<repo>';
-  const [payload, setPayload] = useState(() => buildPayload(defaultRepo));
+  // null until edited: follows the active repository, which can arrive after the first render.
+  const [edited, setPayload] = useState<string | null>(null);
+  const payload = edited ?? buildPayload(defaultRepo);
   const [isLoading, setIsLoading] = useState(false);
   const [response, setResponse] = useState<{ status: number; data: unknown; ms: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // The repositories arrive from the server after this page first renders.
-  useEffect(() => setPayload(buildPayload(defaultRepo)), [defaultRepo]);
 
   let jsonError: string | null = null;
   try { JSON.parse(payload); } catch (e) { jsonError = (e as Error).message; }
@@ -119,13 +120,17 @@ export default function Simulator() {
 
         <div className="card">
           <div className="card-header">
-            <div className="card-title">Response</div>
+            <h2 className="card-title">Response</h2>
             {response && (
               <span className={`badge ${ok ? 'badge-success' : 'badge-danger'}`}>
-                Status: {response.status} · {Math.round(response.ms)} ms
+                {ok ? 'Accepted' : 'Refused'} · HTTP {response.status} · {Math.round(response.ms)} ms
               </span>
             )}
           </div>
+          {/* The outcome in words, announced once per send. */}
+          <p className="sr-only" aria-live="polite">
+            {isLoading ? 'Sending the webhook.' : response ? (ok ? `Accepted with status ${response.status}.` : `Refused with status ${response.status}.`) : error ? `Request failed: ${error}` : ''}
+          </p>
 
           {!response && !error && !isLoading && (
             <EmptyState icon={<Webhook size={20} />} title="Nothing sent yet" description="The reply will appear here." />
@@ -133,7 +138,7 @@ export default function Simulator() {
           {isLoading && <EmptyState icon={<Loader2 size={20} className="spinner" />} title="Waiting for the gateway…" />}
           {error && <Alert tone="danger" title="Request failed">{error}</Alert>}
           {response && (
-            <motion.pre initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} className="code-block" style={{ maxHeight: 360 }}>
+            <motion.pre {...reveal} className="code-block" style={{ maxHeight: 360 }}>
               {typeof response.data === 'object' ? JSON.stringify(response.data, null, 2) : String(response.data ?? '')}
             </motion.pre>
           )}
