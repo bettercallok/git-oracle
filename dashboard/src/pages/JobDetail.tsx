@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
-import { motion, AnimatePresence } from 'framer-motion';
+import { useParams, Link, useLocation } from 'react-router-dom';
+import type { JobCreatedState } from '../components/FixRequestForm';
 import {
   CheckCircle2, Loader2, GitPullRequest, GitPullRequestClosed, RefreshCw, Send,
   Activity, Circle, XCircle, PauseCircle, MinusCircle, SearchX,
@@ -9,9 +9,10 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { stateMeta, isRunning, PIPELINE_STAGES, stageIndex } from '../utils/jobState';
-import { containerVariants, itemVariants } from '../utils/motion';
-import { duration, formatNumber, formatTime, shortRepo, shortSha } from '../utils/format';
-import { PageHeader, Alert, EmptyState, LoadingState } from '../components/ui';
+import { useNow } from '../utils/useNow';
+import { StatusBadge } from '../components/JobStatus';
+import { duration, errorMessage, formatNumber, formatTime, shortRepo, shortSha } from '../utils/format';
+import { PageHeader, Alert, EmptyState, LoadingState, Metric } from '../components/ui';
 import TraceViewer from '../components/TraceViewer';
 
 interface Job {
@@ -64,10 +65,9 @@ type StepStatus = 'done' | 'current' | 'pending' | 'skipped' | 'failed' | 'halte
  * A stage the timeline never entered but the job is already past (a direct-fix
  * job skips investigate and plan) is "skipped", not "done".
  */
-function pipelineSteps(state: string, events: JobEvent[]) {
+function pipelineSteps(state: string, events: JobEvent[], now: string) {
   const changes = events.filter(e => e.type === 'STATE_CHANGE' && e.toState);
   const entered = (i: number) => changes.some(e => PIPELINE_STAGES[i].states.includes(e.toState!));
-  const now = new Date().toISOString();
 
   let current = stageIndex(state);
   const stopped = current === -1; // ESCALATED / FAILED
@@ -114,12 +114,32 @@ const STEP_SUB: Partial<Record<StepStatus, string>> = {
   halted: 'Escalated here',
 };
 
+/**
+ * Whether the fix was checked by tests, in words. PR opened, merged, tests
+ * passed and "not verified" stay distinct; nothing is inferred beyond the
+ * job's own state and timeline.
+ */
+function verification(state: string, events: JobEvent[], prUnverified: boolean): { tone: 'success' | 'warning' | 'neutral' | 'danger'; text: string } {
+  const meta = stateMeta(state);
+  if (meta.group === 'succeeded') {
+    return prUnverified
+      ? { tone: 'warning', text: 'Not verified — no test suite ran against this fix' }
+      : { tone: 'success', text: 'Tests passed before the pull request was opened' };
+  }
+  if (state === 'TESTING') return { tone: 'neutral', text: 'Running the test suite now' };
+  if (state === 'FAILED' && events.some(e => e.toState === 'TESTING')) return { tone: 'danger', text: 'Reached testing, then failed' };
+  if (meta.group === 'closed') return { tone: 'neutral', text: 'Pull request closed without merging' };
+  return { tone: 'neutral', text: 'Not tested yet' };
+}
+
 export default function JobDetail() {
   const { canWrite } = useAuth();
   const { jobId } = useParams<{ jobId: string }>();
   const queryClient = useQueryClient();
   const [instructions, setInstructions] = useState('');
   const [feedbackSent, setFeedbackSent] = useState(false);
+  // Set when this person just started the job from the fix form.
+  const created = (useLocation().state as JobCreatedState | null)?.jobCreated;
 
   const { data: job, isLoading, isError } = useQuery({
     queryKey: ['job', jobId],
@@ -128,12 +148,21 @@ export default function JobDetail() {
     refetchInterval: 3000,
   });
 
-  const { data: events = [] } = useQuery({
+  const { data: events = [], isSuccess: eventsLoaded } = useQuery({
     queryKey: ['job-events', jobId],
     queryFn: () => fetchEvents(jobId!),
     enabled: !!jobId,
     refetchInterval: 3000,
   });
+
+  // The events already there when the page loaded render together; only ones
+  // received afterwards animate in. (State adjusted during render, not in an effect.)
+  const [initialEvents, setInitialEvents] = useState<Set<string> | null>(null);
+  if (initialEvents === null && eventsLoaded) setInitialEvents(new Set(events.map(e => e.id)));
+
+  const running = !!job && !stateMeta(job.state).terminal && job.state !== 'ESCALATED';
+  const now = useNow(running);
+  const nowIso = new Date(now).toISOString();
 
   const feedbackMutation = useMutation({
     mutationFn: (instructions: string) =>
@@ -151,7 +180,7 @@ export default function JobDetail() {
 
   if (isError || !job) {
     return (
-      <div className="card">
+      <div className="panel">
         <EmptyState
           icon={<SearchX size={20} />}
           title="Job not found"
@@ -166,26 +195,28 @@ export default function JobDetail() {
   const meta = stateMeta(status);
   const needsHuman = meta.group === 'attention' || meta.group === 'failed';
   const prClosed = meta.group === 'closed';
-  // The timeline's state changes, to show how long each state ran.
   const stateChanges = events.filter(e => e.type === 'STATE_CHANGE');
-  const steps = pipelineSteps(status, events);
+  const steps = pipelineSteps(status, events, nowIso);
+  const currentStep = steps.find(s => ['current', 'failed', 'halted'].includes(s.status))
+    ?? [...steps].reverse().find(s => s.status === 'done');
   // The latest PR_OPENED decides: a regenerated fix may have been tested where the first was not.
   const lastPrOpened = [...stateChanges].reverse().find(e => e.toState === 'PR_OPENED');
-  const prUnverified = !!lastPrOpened?.message?.includes(UNVERIFIED_MARKER);
+  const prUnverified = !!lastPrOpened?.message?.includes(UNVERIFIED_MARKER) || !!job.stateReason?.includes(UNVERIFIED_MARKER);
+  const verified = verification(status, events, prUnverified);
+  const inStateFor = job.stateChangedAt && running ? duration(job.stateChangedAt, nowIso) : '';
 
   return (
-    <motion.div variants={containerVariants} initial="hidden" animate="show">
+    <div>
       <PageHeader
         backTo="/"
         backLabel="All jobs"
         title={<>
-          <span>Job <span className="mono" style={{ fontSize: '0.85em', fontWeight: 500 }}>{job.id.substring(0, 8)}</span></span>
-          <span className={`badge ${meta.badge} ${isRunning(status) ? 'live' : ''}`} style={{ fontSize: '0.8rem' }}>{meta.label}</span>
+          <span>Job <span className="mono" style={{ fontSize: '0.8em', fontWeight: 500 }}>{job.id.substring(0, 8)}</span></span>
+          <StatusBadge state={status} size="lg" />
         </>}
         description={<>
           <span className="mono" style={{ color: 'var(--text-primary)' }}>{shortRepo(job.repo)}</span>
           {' · '}started {formatTime(job.createdAt)}
-          {job.stateChangedAt && !meta.terminal ? ` · ${meta.label.toLowerCase()} for ${duration(job.stateChangedAt, new Date().toISOString())}` : ''}
         </>}
         actions={<>
           {job.prUrl && (
@@ -194,57 +225,65 @@ export default function JobDetail() {
             </a>
           )}
           <a href="#llm-trace" className="btn"
-             onClick={e => { e.preventDefault(); document.getElementById('llm-trace')?.scrollIntoView({ behavior: 'smooth' }); }}>
+             onClick={e => { e.preventDefault(); document.getElementById('llm-trace')?.scrollIntoView(); }}>
             <Activity size={14} /> LLM trace
           </a>
         </>}
       />
 
-      {/* Pipeline progress */}
-      <motion.div variants={itemVariants} className="card" style={{ marginBottom: 16 }}>
-        <div className="stepper" style={{ ['--steps' as string]: steps.length }}>
+      {created && (
+        <div style={{ marginBottom: 16 }}>
+          <Alert tone="success" title="Job queued">
+            {created.investigateFirst
+              ? 'The investigator is looking through the history now. Each stage appears below as it happens.'
+              : 'The fixer has your instruction and is writing a patch now.'}
+          </Alert>
+        </div>
+      )}
+
+      {/* Where the job is and what it means, before anything else. */}
+      <section className={`now-panel now-${meta.group}`} aria-label="Current status">
+        <div className="now-main">
+          <div className="now-label">{meta.terminal || !running ? 'Outcome' : 'Now'}</div>
+          <div className="now-title">
+            {meta.label}
+            {running && currentStep && <span className="now-elapsed"> · stage {steps.indexOf(currentStep) + 1} of {steps.length}</span>}
+            {inStateFor && <span className="now-elapsed tabular"> · {inStateFor}</span>}
+          </div>
+          {job.stateReason && <p className="now-reason">{job.stateReason}</p>}
+        </div>
+        <dl className="now-facts">
+          <div><dt>Verification</dt><dd className={`text-${verified.tone}`}>{verified.text}</dd></div>
+          <div><dt>Pull request</dt><dd>
+            {job.prUrl
+              ? <a href={job.prUrl} target="_blank" rel="noreferrer" className="link mono" style={{ wordBreak: 'break-all' }}>{job.prUrl.replace(/^https:\/\/github\.com\//, '')}</a>
+              : <span className="muted">None yet</span>}
+          </dd></div>
+        </dl>
+      </section>
+
+      <div className="panel" style={{ marginBottom: 16 }}>
+        <ol className="stepper" style={{ ['--steps' as string]: steps.length, listStyle: 'none' }} aria-label="Pipeline stages">
           {steps.map(s => (
-            <div key={s.key} className={`step ${s.status}`}>
+            <li key={s.key} className={`step ${s.status}`} aria-current={s.status === 'current' ? 'step' : undefined}>
               <div className="step-bar" />
               <div className="step-label">{STEP_ICON[s.status]} <span className="truncate">{s.label}</span></div>
               <div className="step-sub">{STEP_SUB[s.status] ?? (s.spent || (s.status === 'pending' ? 'Waiting' : ' '))}</div>
-            </div>
+            </li>
           ))}
-        </div>
-      </motion.div>
+        </ol>
+      </div>
 
-      <motion.div variants={itemVariants} className="stat-grid">
-        <div className="card">
-          <div className="stat-label">Root cause</div>
-          <div className="stat-value sm mono" style={{ marginTop: 10 }}>
-            {job.rootCommit ? shortSha(job.rootCommit) : <span className="muted">Not identified</span>}
-          </div>
-          <div className="stat-subtitle">
-            {job.rootCommit && job.causalScore != null ? `Causal score ${job.causalScore.toFixed(2)}` : 'Set when the investigator ranks commits'}
-          </div>
-        </div>
-        <div className="card">
-          <div className="stat-label">Base commit</div>
-          <div className="stat-value sm mono" style={{ marginTop: 10 }}>
-            {job.baseCommit ? shortSha(job.baseCommit) : <span className="muted">—</span>}
-          </div>
-          <div className="stat-subtitle">HEAD when the repo was cloned</div>
-        </div>
-        <div className="card">
-          <div className="stat-label">Fix attempts</div>
-          <div className="stat-value" style={{ marginTop: 10 }}>{job.attempts ?? 0}</div>
-          <div className="stat-subtitle">The fixer retries up to 3 times</div>
-        </div>
-        <div className="card">
-          <div className="stat-label">Tokens used</div>
-          <div className="stat-value" style={{ marginTop: 10 }}>{formatNumber(job.tokenBudgetUsed ?? 0)}</div>
-          <div className="stat-subtitle">Across every agent on this job</div>
-        </div>
-      </motion.div>
+      <div className="metric-strip metric-strip-4 metric-facts" aria-label="Job facts">
+        <Metric label="Root cause" value={job.rootCommit ? shortSha(job.rootCommit) : 'Not identified'}
+                detail={job.rootCommit && job.causalScore != null ? `Causal score ${job.causalScore.toFixed(2)}` : 'Set when the investigator ranks commits'} />
+        <Metric label="Base commit" value={job.baseCommit ? shortSha(job.baseCommit) : '—'} detail="HEAD when the repo was cloned" />
+        <Metric label="Fix attempts" value={job.attempts ?? 0} detail="The fixer retries up to 3 times" />
+        <Metric label="Tokens used" value={formatNumber(job.tokenBudgetUsed ?? 0)} detail="Across every agent on this job" />
+      </div>
 
       {(needsHuman && job.stateReason) || prClosed || job.prUrl ? (
-        <motion.div variants={itemVariants} className="stack" style={{ marginBottom: 16 }}>
-          {/* Why it stopped */}
+        <div className="stack" style={{ marginBottom: 16 }}>
           {needsHuman && job.stateReason && (
             <Alert
               tone={meta.group === 'failed' ? 'danger' : 'warning'}
@@ -267,7 +306,7 @@ export default function JobDetail() {
             <Alert
               tone={prUnverified ? 'warning' : 'success'}
               icon={<GitPullRequest size={16} />}
-              title={(status === 'PR_MERGED' ? 'Pull request merged' : 'Pull request opened') + (prUnverified ? ' — not verified by tests' : '')}
+              title={(status === 'PR_MERGED' ? 'Pull request merged' : status === 'PR_CLOSED' ? 'Pull request closed' : 'Pull request opened') + (prUnverified ? ' — not verified by tests' : '')}
             >
               <a href={job.prUrl} target="_blank" rel="noreferrer" className="link mono" style={{ wordBreak: 'break-all' }}>{job.prUrl}</a>
               {prUnverified && (
@@ -275,37 +314,36 @@ export default function JobDetail() {
               )}
             </Alert>
           )}
-        </motion.div>
+        </div>
       ) : null}
 
       <div className="grid-sidebar">
-        <motion.div variants={itemVariants} className="card">
+        <section className="panel" aria-labelledby="timeline-title">
           <div className="card-header">
             <div>
-              <div className="card-title">Timeline</div>
+              <h2 className="card-title" id="timeline-title">Timeline</h2>
               <div className="card-subtitle">State changes and agent notes, oldest first</div>
             </div>
-            {isRunning(status) && <span className="badge badge-accent live">Live</span>}
+            {isRunning(status) && <span className="badge badge-info">Live</span>}
           </div>
           {events.length === 0 ? (
-            <p className="muted" style={{ fontSize: '0.9rem' }}>
+            <p className="muted" style={{ fontSize: 14 }}>
               No events recorded yet. Jobs created before the timeline existed have none.
             </p>
           ) : (
-            <div className="timeline">
-              {events.map((e, i) => {
+            <ol className="timeline" style={{ listStyle: 'none' }}>
+              {events.map(e => {
                 const isState = e.type === 'STATE_CHANGE';
                 const isErr = e.type === 'ERROR';
                 const toMeta = stateMeta(e.toState);
                 const next = isState ? stateChanges[stateChanges.indexOf(e) + 1] : undefined;
                 const spent = isState
-                  ? duration(e.createdAt, next?.createdAt ?? (toMeta.terminal ? null : new Date().toISOString()))
+                  ? duration(e.createdAt, next?.createdAt ?? (toMeta.terminal || !running ? null : nowIso))
                   : '';
                 const dot = isErr ? 'var(--danger)' : toMeta.color;
+                const fresh = initialEvents !== null && !initialEvents.has(e.id);
                 return (
-                  <motion.div key={e.id} className={`timeline-item ${isState ? '' : 'minor'} ${isErr ? 'error' : ''}`}
-                    initial={{ opacity: 0, x: -6 }} animate={{ opacity: 1, x: 0 }}
-                    transition={{ delay: Math.min(i, 10) * 0.03 }}>
+                  <li key={e.id} className={`timeline-item ${isState ? '' : 'minor'} ${isErr ? 'error' : ''} ${fresh ? 'event-new' : ''}`}>
                     <div className="timeline-dot" style={isState || isErr ? { borderColor: dot, ...(isErr ? { background: dot } : {}) } : undefined} />
                     <div className="timeline-head">
                       <span className="timeline-title">
@@ -313,40 +351,41 @@ export default function JobDetail() {
                       </span>
                       <span className="timeline-meta">
                         <span className="mono">{e.actor}</span>
-                        {spent && <>· {spent}</>}
+                        {spent && <>· <span className="tabular">{spent}</span></>}
                       </span>
                     </div>
                     <div className="timeline-time">{formatTime(e.createdAt, true)}</div>
                     {e.message && (isState || isErr) && <div className="timeline-body">{e.message}</div>}
-                  </motion.div>
+                  </li>
                 );
               })}
-            </div>
+            </ol>
           )}
-        </motion.div>
+        </section>
 
         {/* Human feedback */}
-        {canWrite && <motion.div variants={itemVariants} className="card" style={{ position: 'sticky', top: 24 }}>
-          <div className="card-title" style={{ marginBottom: 4 }}>
+        {canWrite && <section className="panel" style={{ position: 'sticky', top: 'calc(var(--header-h) + 16px)' }} aria-labelledby="regen-title">
+          <h2 className="card-title" id="regen-title" style={{ marginBottom: 4 }}>
             <RefreshCw size={15} /> Regenerate fix
-          </div>
-          <p className="card-subtitle" style={{ marginBottom: 16, lineHeight: 1.55 }}>
+          </h2>
+          <p className="card-subtitle" style={{ marginBottom: 16 }}>
             Not happy with the patch? Tell GitOracle how you'd fix it and it will run another cycle and open a new pull request.
           </p>
 
-          <AnimatePresence>
+          <div aria-live="polite">
             {feedbackSent && (
-              <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} style={{ marginBottom: 14 }}>
+              <div style={{ marginBottom: 14 }}>
                 <Alert tone="success">Instructions sent. A new fix is on its way.</Alert>
-              </motion.div>
+              </div>
             )}
             {feedbackMutation.isError && (
-              <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} style={{ marginBottom: 14 }}>
-                <Alert tone="danger">Couldn't send instructions. Try again.</Alert>
-              </motion.div>
+              <div style={{ marginBottom: 14 }}>
+                <Alert tone="danger">Couldn't send instructions: {errorMessage(feedbackMutation.error, 'try again')}.</Alert>
+              </div>
             )}
-          </AnimatePresence>
+          </div>
 
+          <label className="form-label" htmlFor="feedback-instructions">Your instructions</label>
           <textarea
             id="feedback-instructions"
             className="form-textarea"
@@ -362,7 +401,7 @@ export default function JobDetail() {
           />
 
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: 12, gap: 8 }}>
-            <span className="muted hide-mobile" style={{ fontSize: '0.78rem' }}>
+            <span className="muted hide-mobile" style={{ fontSize: 13 }}>
               <span className="kbd">⌘</span> <span className="kbd">Enter</span> to send
             </span>
             <button
@@ -376,20 +415,20 @@ export default function JobDetail() {
                 : <><Send size={14} /> Regenerate fix</>}
             </button>
           </div>
-        </motion.div>}
+        </section>}
       </div>
 
       {/* Every LLM call this job made, read from its Langfuse trace (one trace per job). */}
-      <motion.div variants={itemVariants} className="card" id="llm-trace" style={{ marginTop: 16, scrollMarginTop: 24 }}>
+      <section className="panel" id="llm-trace" style={{ marginTop: 16, scrollMarginTop: 'calc(var(--header-h) + 16px)' }} aria-labelledby="trace-title">
         <div className="card-header">
           <div>
-            <div className="card-title"><Activity size={15} /> LLM trace</div>
-            <div className="card-subtitle">Every prompt and response the agents exchanged with the model, in order. Click a call to see it.</div>
+            <h2 className="card-title" id="trace-title"><Activity size={15} /> LLM trace</h2>
+            <div className="card-subtitle">Every prompt and response the agents exchanged with the model, in order. Open a call to read it.</div>
           </div>
-          {isRunning(status) && <span className="badge badge-accent live">Live</span>}
+          {isRunning(status) && <span className="badge badge-info">Live</span>}
         </div>
         <TraceViewer jobId={job.id} live={isRunning(status)} />
-      </motion.div>
-    </motion.div>
+      </section>
+    </div>
   );
 }

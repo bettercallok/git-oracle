@@ -1,12 +1,10 @@
 import { useEffect, useMemo } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import { useQuery } from '@tanstack/react-query';
 import { Activity, ArrowUpRight, ExternalLink, KeyRound, Unplug } from 'lucide-react';
 import { fetchTraceList, formatMs, useLangfuseUrl, type TraceListRow } from '../api/traces';
 import TraceViewer from '../components/TraceViewer';
 import { Alert, EmptyState, LoadingState, PageHeader } from '../components/ui';
-import { containerVariants, itemVariants } from '../utils/motion';
 import { errorMessage, relativeTime, shortRepo } from '../utils/format';
 import { isRunning, stateMeta } from '../utils/jobState';
 
@@ -40,7 +38,7 @@ export default function LangfuseEmbed() {
   }, [selected, jobs, setParams]);
 
   return (
-    <motion.div variants={containerVariants} initial="hidden" animate="show">
+    <div>
       <PageHeader
         title="LLM traces"
         description="Every prompt, response, token and millisecond the agents spent on a job — one trace per job."
@@ -52,16 +50,16 @@ export default function LangfuseEmbed() {
       />
 
       {data?.status === 'NOT_CONFIGURED' && (
-        <motion.div variants={itemVariants} style={{ marginBottom: 16 }}>
+        <div style={{ marginBottom: 16 }}>
           <Alert tone="warning" icon={<KeyRound size={16} />} title="LLM tracing is off">{data.message}</Alert>
-        </motion.div>
+        </div>
       )}
       {data?.status === 'UNAVAILABLE' && (
-        <motion.div variants={itemVariants} style={{ marginBottom: 16 }}>
+        <div style={{ marginBottom: 16 }}>
           <Alert tone="danger" icon={<Unplug size={16} />} title="Langfuse isn't reachable">
             {data.message} Trace summaries below are missing until it is back.
           </Alert>
-        </motion.div>
+        </div>
       )}
 
       {isLoading ? (
@@ -69,13 +67,13 @@ export default function LangfuseEmbed() {
       ) : isError ? (
         <Alert tone="danger" title="Couldn't load jobs">{errorMessage(error)}</Alert>
       ) : jobs.length === 0 ? (
-        <motion.div variants={itemVariants} className="card">
+        <div className="card">
           <EmptyState icon={<Activity size={20} />} title="No jobs yet"
             description="Traces appear here once a job runs."
             action={<Link to="/fix" className="btn btn-primary btn-sm">Ask to fix</Link>} />
-        </motion.div>
+        </div>
       ) : (
-        <motion.div variants={itemVariants} className="trace-layout">
+        <div className="trace-layout">
           <div className="card" style={{ padding: 0 }}>
             <div className="trace-jobs" role="listbox" aria-label="Jobs">
               {jobs.map(j => (
@@ -106,9 +104,9 @@ export default function LangfuseEmbed() {
               <EmptyState icon={<Activity size={20} />} title="Pick a job" description="Its LLM calls show here." />
             )}
           </div>
-        </motion.div>
+        </div>
       )}
-    </motion.div>
+    </div>
   );
 }
 

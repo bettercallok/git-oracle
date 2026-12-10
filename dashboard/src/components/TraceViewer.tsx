@@ -11,6 +11,7 @@ import {
 } from '../api/traces';
 import { formatNumber, formatTime, errorMessage } from '../utils/format';
 import { Alert, EmptyState, LoadingState } from './ui';
+import { reveal } from '../utils/motion';
 
 /**
  * A job's LLM calls, drawn from its Langfuse trace: a summary, a waterfall of
@@ -125,8 +126,9 @@ function Waterfall({ calls, total, open, onToggle }: {
         const failed = c.level === 'ERROR';
         return (
           <div key={c.id ?? i} role="listitem" className={`trace-row ${isOpen ? 'open' : ''} ${failed ? 'failed' : ''}`}>
-            <button className="trace-row-head" onClick={() => onToggle(c.id)} aria-expanded={isOpen}>
-              <ChevronRight size={14} className="trace-chevron" />
+            <button className="trace-row-head" onClick={() => onToggle(c.id)} aria-expanded={isOpen}
+                    aria-controls={`trace-call-${i}`}>
+              <ChevronRight size={14} className="trace-chevron" aria-hidden="true" />
               <span className={`badge badge-${meta.tone} trace-agent`}>{meta.label} #{ordinal[i]}</span>
               <span className="trace-track">
                 <span className={`trace-bar tone-${meta.tone} ${failed ? 'failed' : ''}`}
@@ -140,9 +142,8 @@ function Waterfall({ calls, total, open, onToggle }: {
             </button>
             <AnimatePresence initial={false}>
               {isOpen && (
-                <motion.div className="trace-detail"
-                  initial={{ height: 0, opacity: 0 }} animate={{ height: 'auto', opacity: 1 }} exit={{ height: 0, opacity: 0 }}
-                  transition={{ duration: 0.18 }}>
+                // Prompts can be long: a fade, not a height animation.
+                <motion.div className="trace-detail" id={`trace-call-${i}`} {...reveal}>
                   <CallDetail call={c} />
                 </motion.div>
               )}

@@ -1,10 +1,7 @@
-import { motion } from 'framer-motion';
 import { useQuery } from '@tanstack/react-query';
-import { Target, ListChecks, GitMerge, TrendingDown, LineChart, MessagesSquare, FileText, WifiOff, TestTubes } from 'lucide-react';
+import { GitMerge, LineChart, MessagesSquare, FileText, WifiOff, TestTubes } from 'lucide-react';
 import { apiClient } from '../api/client';
-import { containerVariants, itemVariants } from '../utils/motion';
-import { useNumberTicker } from '../utils/useNumberTicker';
-import { PageHeader, EmptyState, LoadingState } from '../components/ui';
+import { PageHeader, EmptyState, LoadingState, Metric } from '../components/ui';
 
 interface PromptVersion {
   agent: string;
@@ -99,16 +96,16 @@ export default function EvalDashboard() {
   });
 
   const latest = evals[0];
-  const accuracy = useNumberTicker(latest ? Math.round(latest.accuracy * 100) : 0);
+  const accuracy = latest ? Math.round(latest.accuracy * 100) : null;
   const recentRuns = evals.slice(0, RECENT_WINDOW);
   // Both of these were once hardcoded (50 cases, 92% merge rate). Eval cases is
   // the count the latest run actually covered; regressions come from the history.
-  const cases = useNumberTicker(latest ? (latest.casesTotal ?? 0) : 0);
+  const cases = latest ? (latest.casesTotal ?? null) : null;
   const regressions = countRegressions(recentRuns);
   const delta = evals.length > 1 ? (evals[0].accuracy - evals[1].accuracy) * 100 : null;
 
   return (
-    <motion.div variants={containerVariants} initial="hidden" animate="show">
+    <div>
       <PageHeader
         title="Evaluations"
         description="How well GitOracle finds root causes and writes fixes, measured against a golden dataset — plus what happened to the pull requests it opened."
@@ -123,55 +120,34 @@ export default function EvalDashboard() {
 
       {!evalsLoading && !evalsError && (
         <>
-          <motion.div variants={itemVariants} className="stat-grid">
-            <div className="card">
-              <div className="stat-head">
-                <span className="stat-label">Latest accuracy</span>
-                <span className="stat-icon accent"><Target size={15} /></span>
-              </div>
-              <div className="stat-value">{latest ? `${accuracy}%` : '—'}</div>
-              <div className="stat-subtitle">
-                {delta !== null
-                  ? <span style={{ color: delta >= 0 ? 'var(--success)' : 'var(--danger)' }}>{delta >= 0 ? '▲' : '▼'} {Math.abs(delta).toFixed(1)} pts vs previous run</span>
-                  : latest ? <>Patches judged ≥ 7/10 · <span className="mono">{latest.goldenDatasetVersion}</span></> : 'No runs yet'}
-              </div>
-            </div>
-            <div className="card">
-              <div className="stat-head">
-                <span className="stat-label">Eval cases</span>
-                <span className="stat-icon"><ListChecks size={15} /></span>
-              </div>
-              <div className="stat-value">{latest ? cases : '—'}</div>
-              <div className="stat-subtitle">{latest ? 'In the latest run' : 'Run eval/run_evals.py'}</div>
-            </div>
-            <div className="card">
-              <div className="stat-head">
-                <span className="stat-label">PR merge rate</span>
-                <span className="stat-icon success"><GitMerge size={15} /></span>
-              </div>
-              <div className="stat-value">
-                {prStats && prStats.mergeRate !== null ? `${Math.round(prStats.mergeRate * 100)}%` : '—'}
-              </div>
-              <div className="stat-subtitle">
-                {!prStats ? '' : prStats.decided > 0
-                  ? `${prStats.merged} of ${prStats.decided} decided pull request${prStats.decided === 1 ? '' : 's'} merged`
-                    + (prStats.open > 0 ? ` · ${prStats.open} still open` : '')
-                  : prStats.open > 0 ? `${prStats.open} open, none merged or closed yet` : 'No pull requests yet'}
-              </div>
-            </div>
-            <div className="card">
-              <div className="stat-head">
-                <span className="stat-label">Regressions</span>
-                <span className={`stat-icon ${regressions > 0 ? 'danger' : ''}`}><TrendingDown size={15} /></span>
-              </div>
-              <div className="stat-value" style={{ color: regressions > 0 ? 'var(--danger)' : undefined }}>{recentRuns.length > 1 ? regressions : '—'}</div>
-              <div className="stat-subtitle">
-                {recentRuns.length > 1 ? `Runs that scored lower than the one before, last ${recentRuns.length}` : 'Needs at least two runs'}
-              </div>
-            </div>
-          </motion.div>
+          {/* Real values from the first render. "—" means not measured yet, never zero. */}
+          <div className="metric-strip metric-strip-4" style={{ marginBottom: 16 }} aria-label="Evaluation summary">
+            <Metric
+              label="Latest accuracy"
+              value={accuracy === null ? '—' : `${accuracy}%`}
+              tone={accuracy === null ? undefined : accuracy >= 75 ? 'success' : 'danger'}
+              detail={delta !== null
+                ? <span style={{ color: delta >= 0 ? 'var(--success)' : 'var(--danger)' }}>{delta >= 0 ? '▲ up' : '▼ down'} {Math.abs(delta).toFixed(1)} pts vs previous run</span>
+                : latest ? <>Patches judged ≥ 7/10 · <span className="mono">{latest.goldenDatasetVersion}</span></> : 'No runs yet'}
+            />
+            <Metric label="Eval cases" value={cases ?? '—'} detail={latest ? (cases == null ? 'Not recorded for this run' : 'In the latest run') : 'Run eval/run_evals.py'} />
+            <Metric
+              label="PR merge rate"
+              value={prStats && prStats.mergeRate !== null ? `${Math.round(prStats.mergeRate * 100)}%` : '—'}
+              detail={!prStats ? 'Outcomes unavailable' : prStats.decided > 0
+                ? `${prStats.merged} of ${prStats.decided} decided pull request${prStats.decided === 1 ? '' : 's'} merged`
+                  + (prStats.open > 0 ? ` · ${prStats.open} still open` : '')
+                : prStats.open > 0 ? `${prStats.open} open, none merged or closed yet` : 'No pull requests yet'}
+            />
+            <Metric
+              label="Regressions"
+              value={recentRuns.length > 1 ? regressions : '—'}
+              tone={regressions > 0 ? 'danger' : undefined}
+              detail={recentRuns.length > 1 ? `Runs that scored lower than the one before, last ${recentRuns.length}` : 'Needs at least two runs'}
+            />
+          </div>
 
-          <motion.div variants={itemVariants} className="grid-2" style={{ marginBottom: 16 }}>
+          <div className="grid-2" style={{ marginBottom: 16 }}>
             <div className="card">
               <div className="card-header">
                 <div>
@@ -192,20 +168,18 @@ export default function EvalDashboard() {
                       <div key={run.id} style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, minWidth: 0 }}
                            title={`${run.goldenDatasetVersion} · ${run.casesTotal} cases · ${(run.avgLatencyMs / 1000).toFixed(1)}s avg`}>
                         <div style={{ position: 'relative', width: '100%', maxWidth: 34, height: 140, display: 'flex', alignItems: 'flex-end' }}>
-                          <motion.div
-                            initial={{ height: 0 }}
-                            animate={{ height: `${run.accuracy * 100}%` }}
-                            transition={{ delay: 0.1 + i * 0.04, type: 'spring', stiffness: 200, damping: 24 }}
+                          <div
                             style={{
+                              height: `${run.accuracy * 100}%`,
                               width: '100%', borderRadius: '5px 5px 2px 2px',
                               background: isLatest ? 'var(--accent)' : 'color-mix(in srgb, var(--accent) 35%, transparent)',
                             }}
                           />
-                          <div className="mono" style={{ position: 'absolute', top: -18, left: '50%', transform: 'translateX(-50%)', fontSize: '0.7rem', color: isLatest ? 'var(--text-primary)' : 'var(--text-muted)' }}>
+                          <div className="mono" style={{ position: 'absolute', top: -18, left: '50%', transform: 'translateX(-50%)', fontSize: 12, color: isLatest ? 'var(--text-primary)' : 'var(--text-muted)' }}>
                             {(run.accuracy * 100).toFixed(0)}
                           </div>
                         </div>
-                        <div className="mono muted truncate" style={{ fontSize: '0.68rem', maxWidth: '100%' }}>
+                        <div className="mono muted truncate" style={{ fontSize: 12, maxWidth: '100%' }}>
                           {new Date(run.createdAt).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}
                         </div>
                       </div>
@@ -227,7 +201,7 @@ export default function EvalDashboard() {
                             description={<>Merge or close a GitOracle pull request — the GitHub <code className="inline">pull_request</code> webhook fills this in.</>} />
               ) : (
                 <div className="stack-lg" style={{ paddingTop: 4 }}>
-                  {FEEDBACK_ROWS.map((item, i) => {
+                  {FEEDBACK_ROWS.map((item) => {
                     const count = prStats.counts[item.key] ?? 0;
                     const pct = Math.round((count / prStats.total) * 100);
                     return (
@@ -241,9 +215,7 @@ export default function EvalDashboard() {
                           </span>
                         </div>
                         <div className="meter">
-                          <motion.div initial={{ width: 0 }} animate={{ width: `${pct}%` }}
-                                      transition={{ delay: 0.2 + i * 0.08, duration: 0.7, ease: [0.22, 1, 0.36, 1] }}
-                                      style={{ background: item.color }} />
+                          <div style={{ width: `${pct}%`, background: item.color }} />
                         </div>
                       </div>
                     );
@@ -251,9 +223,9 @@ export default function EvalDashboard() {
                 </div>
               )}
             </div>
-          </motion.div>
+          </div>
 
-          <motion.div variants={itemVariants} className="table-container">
+          <div className="table-container">
             <div className="card-header" style={{ margin: 0, padding: '16px 20px', borderBottom: '1px solid var(--border-subtle)' }}>
               <div>
                 <div className="card-title"><FileText size={16} /> Prompt versions</div>
@@ -299,9 +271,9 @@ export default function EvalDashboard() {
                 </table>
               </div>
             )}
-          </motion.div>
+          </div>
         </>
       )}
-    </motion.div>
+    </div>
   );
 }

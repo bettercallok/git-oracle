@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import {
   KeyRound, ArrowRight, Eye, EyeOff, Search, ListChecks, Wrench, FlaskConical,
   GitPullRequest, AlertCircle, Clock, Terminal, LogIn, BookOpen,
@@ -56,27 +55,19 @@ export default function Login() {
   return (
     <div className="auth-shell">
       <aside className="auth-aside">
-        <div className="sidebar-logo" style={{ padding: 0 }}><Logo size={28} /></div>
+        <div className="brand"><Logo size={28} /></div>
 
-        <motion.ol
-          className="pipeline-list"
-          initial="hidden"
-          animate="show"
-          variants={{ hidden: {}, show: { transition: { staggerChildren: 0.08, delayChildren: 0.15 } } }}
-        >
+        <ol className="pipeline-list">
           {STAGES.map(s => (
-            <motion.li
-              key={s.name}
-              variants={{ hidden: { opacity: 0, x: -8 }, show: { opacity: 1, x: 0, transition: { duration: 0.35, ease: [0.22, 1, 0.36, 1] } } }}
-            >
+            <li key={s.name}>
               <div className="pipeline-node">{s.icon}</div>
               <div>
                 <div className="pipeline-name">{s.name}</div>
                 <div className="pipeline-desc">{s.desc}</div>
               </div>
-            </motion.li>
+            </li>
           ))}
-        </motion.ol>
+        </ol>
 
         <h2 className="auth-headline">From bug report to pull request. <span>Every step on the record.</span></h2>
         <p className="auth-lede">
@@ -87,13 +78,8 @@ export default function Login() {
 
       <main className="auth-main">
         <Link to="/guide" className="btn btn-ghost btn-sm auth-top-link"><BookOpen size={14} /> Developer guide</Link>
-        <motion.div
-          className="auth-panel"
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-        >
-          <div className="sidebar-logo auth-mobile-brand" style={{ padding: 0 }}><Logo size={26} /></div>
+        <div className="auth-panel">
+          <div className="brand auth-mobile-brand"><Logo size={26} /></div>
 
           <h1 className="auth-title">Sign in</h1>
           <p className="auth-sub">
@@ -161,7 +147,7 @@ export default function Login() {
             </div>
           </div>
           </>}
-        </motion.div>
+        </div>
       </main>
     </div>
   );
