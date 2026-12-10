@@ -22,6 +22,8 @@ from shared.job_events import report_event, ERROR
 from shared.body_limit import BodySizeLimitMiddleware
 from shared.safe_paths import UnsafePathError, partition_safe, resolve_within, safe_read_text
 from shared.git_context import commit_diff
+from shared.file_refs import extract_file_paths_from_text, related_tests, tracked_files
+from shared.graph_context import fetch_graph_context, format_earlier_attempts
 from shared.clone_auth import fetch_clone_token, git_auth_env
 from shared.limits import PATCH_LINE_LIMIT, count_changed_lines
 from shared.repo_refs import InvalidRepoRefError, is_within_workspace_root, validate_branch, validate_repo_url
@@ -65,6 +67,7 @@ class FixerRequest(BaseModel):
     repo_url: Optional[str] = None             # https://github.com/<owner>/<repo> to clone; anything else is ignored (see shared/repo_refs)
     branch: Optional[str] = None               # Branch to check out; None/empty = repo's default branch
     root_commit: Optional[str] = None          # Investigator's top suspect; its diff is shown to the model
+    base_commit: Optional[str] = None          # The job's commit, for the repository graph (earlier fixes, tests)
 
 class PatchOutput(BaseModel):
     diff: str                   # unified diff format
@@ -149,20 +152,13 @@ def build_unified_diff(repo_path: str, file_path: str, search: str, replace: str
     return diff_text if diff_text else None
 
 
-# Matches path-like tokens with a file extension, e.g. "backend/signaling/views.py"
-# or "views.py". Dashboard "Ask to Fix" jobs always send plan.affected_files=[] (see
+# Dashboard "Ask to Fix" jobs always send plan.affected_files=[] (see
 # DashboardController.triggerFix) — the fixer never got shown any source, so it was
 # asked to reproduce an exact verbatim block from a file it never saw, and rejected
 # every attempt. Confirmed live on job 97de3e96: instructions named the file
 # explicitly ("backend/signaling/views.py's health_check function") but nothing
-# read that file into context. Extract file paths straight out of the instructions.
-_FILE_PATH_RE = re.compile(r"[\w][\w\-./]*\.[A-Za-z0-9]{1,10}")
-
-
-def extract_file_paths_from_text(text: str) -> List[str]:
-    if not text:
-        return []
-    return list(dict.fromkeys(_FILE_PATH_RE.findall(text)))
+# read that file into context. extract_file_paths_from_text (shared/file_refs.py,
+# shared with the investigator) pulls file paths straight out of the instructions.
 
 
 # A retry used to be told only "your patch failed the tests", never which test or
@@ -247,6 +243,60 @@ def clip_source_context(source_context: str, limit: int = 0) -> str:
 
 def _clip(text: str, limit: int = 1200) -> str:
     return text if len(text) <= limit else text[:limit] + "\n[...truncated]"
+
+
+MAX_PAST_FIXES = 2
+TEST_CONTEXT_CHARS = 3000
+
+
+async def repository_context(request: FixerRequest, src_path: str, affected_files: List[str]) -> str:
+    """Two things from the repository's own history, shown before the first attempt:
+    how earlier bugs in these files were fixed (the repository graph's BUG_FIXED_BY fixes,
+    so a patch follows the codebase's own conventions), and the tests that exercise these
+    files (read-only: the edit must keep them passing). Empty when there are none or the
+    graph is unavailable; never blocks the fix."""
+    if not affected_files:
+        return ""
+    head = request.base_commit or ""
+    graph = await fetch_graph_context(
+        repo_url=request.repo_url or "", tenant_id=request.tenant_id, branch=request.branch or "",
+        head_sha=head, files=affected_files, limit=1, job_id=request.job_id)
+    out = ""
+
+    fixes: List[str] = []
+    for past in (graph or {}).get("pastFixes") or []:
+        sha = str(past.get("sha") or "")
+        if len(fixes) >= MAX_PAST_FIXES or not sha or sha == (request.root_commit or ""):
+            continue
+        diff = await asyncio.to_thread(commit_diff, src_path, sha, [str(past.get("pathThen") or past.get("file") or "")], 1200)
+        if diff:
+            fixes.append(diff)
+    if fixes:
+        out += ("\nEarlier Bug Fixes in These Files (how this codebase fixes bugs here — not this bug):\n"
+                + "\n\n".join(fixes) + "\n")
+
+    tracked = await asyncio.to_thread(tracked_files, src_path) or []
+    tests = related_tests(affected_files, tracked, (graph or {}).get("coChanged") or [])
+    blocks: List[str] = []
+    for test in tests:
+        try:
+            text = safe_read_text(src_path, test)
+        except (UnsafePathError, OSError, UnicodeDecodeError):
+            continue
+        if len(text) > TEST_CONTEXT_CHARS:
+            text = text[:TEST_CONTEXT_CHARS] + "\n[...test file truncated]"
+        blocks.append(f"--- {test} ---\n{text}")
+    if blocks:
+        out += ("\nTests That Exercise This Code (read-only: do not edit them; your change must keep them passing):\n"
+                + "\n".join(blocks) + "\n")
+    attempts = format_earlier_attempts(graph, request.job_id, with_patches=True)
+    if attempts:
+        out += "\n" + attempts + "\n"
+    n_attempts = len((graph or {}).get("earlierAttempts") or [])
+    if fixes or blocks or n_attempts:
+        await report_event(request.job_id, "fixer", "Shown earlier fixes, attempts and tests from the repository",
+                           details={"earlier_fixes": len(fixes), "tests": tests, "earlier_attempts": n_attempts})
+    return out
 
 
 @app.post("/fix", response_model=PatchResult)
@@ -418,6 +468,7 @@ async def execute_fix(request: FixerRequest):
     if facts:
         facts += ("\nThe blueprint is guidance; the change and the failing tests above are facts. "
                   "Where they disagree, follow the facts — your edit must make those tests pass.\n")
+    facts += await repository_context(request, local_src_path, affected_files)
 
     # ReAct Loop (Up to 3 attempts to save time during testing, normally 5)
     for attempt in range(3):
@@ -640,6 +691,7 @@ async def handle_fix_job(payload: dict):
         repo_url=repo_url if repo_url else None,
         branch=branch,
         root_commit=payload.get("root_commit") or None,
+        base_commit=payload.get("base_commit") or None,
     )
     
     try:

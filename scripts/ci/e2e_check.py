@@ -54,11 +54,19 @@ def main() -> int:
     job: dict = {}
     deadline = time.time() + args.timeout
     while time.time() < deadline:
-        job = requests.get(f"{args.api}/jobs/{job_id}", headers=headers, timeout=10).json()
+        # One slow answer must not end the check: while the test runner's Maven
+        # build runs in Docker, every service on the machine slows down, and a
+        # 10-second poll timed out mid-run (the job went on to open its PR).
+        try:
+            job = requests.get(f"{args.api}/jobs/{job_id}", headers=headers, timeout=30).json()
+        except requests.RequestException as e:
+            print(f"Poll failed, retrying: {e}")
+            time.sleep(5)
+            continue
         if job.get("state") in TERMINAL:
             break
         time.sleep(5)
-    events = requests.get(f"{args.api}/jobs/{job_id}/events", headers=headers, timeout=10).json()
+    events = requests.get(f"{args.api}/jobs/{job_id}/events", headers=headers, timeout=30).json()
 
     problems = []
     state = job.get("state")

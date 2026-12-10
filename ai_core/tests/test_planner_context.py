@@ -56,6 +56,14 @@ def captured(monkeypatch):
     monkeypatch.setattr(planner, "report_prompt_version", noop)
     monkeypatch.setattr(planner, "report_event", noop)
     monkeypatch.setattr(planner, "get_producer", lambda: _Producer())
+    graph_calls = []
+
+    async def no_graph(**kwargs):
+        graph_calls.append(kwargs)
+        return None
+
+    monkeypatch.setattr(planner, "fetch_graph_context", no_graph)
+    planner._graph_calls = graph_calls
     return prompts, published
 
 
@@ -93,3 +101,53 @@ def test_the_fixer_is_told_which_commit_introduced_the_bug(repo, captured):
     topic, payload = published[-1]
     assert topic == planner.topics.JOB_FIX
     assert payload["root_commit"] == sha
+
+
+
+def test_the_planner_sees_the_files_history_and_co_changes_as_context(repo, captured, monkeypatch):
+    path, sha = repo
+    prompts, _ = captured
+    calls = []
+
+    async def graph(**kwargs):
+        calls.append(kwargs)
+        return {"candidates": [], "fileHistory": [{"file": "RateLimiter.java", "commits": 7, "bugsTracedHere": 2}],
+                "coChanged": [{"file": "RateLimiter.java", "changesWith": "RateLimiterConfig.java", "count": 4}],
+                "earlierAttempts": [{"jobId": "old", "state": "FAILED", "reason": "tests failed after 3 attempts",
+                                     "files": ["RateLimiter.java"], "patch": "secret patch text"}]}
+
+    monkeypatch.setattr(planner, "fetch_graph_context", graph)
+    request = planner.PlannerRequest(
+        tenant_id="t", repo_path=str(path), bug_description="limiter admits too many",
+        investigation_result=planner.InvestigationResult(**_investigation(sha)), job_id="job-1",
+        repo_url="https://github.com/o/r", branch="main", base_commit=sha)
+
+    asyncio.run(planner.create_plan(request))
+
+    assert calls[0]["files"] == ["RateLimiter.java"] and calls[0]["head_sha"] == sha and calls[0]["branch"] == "main"
+    assert "2 earlier bug(s) traced to lines in this file" in prompts[0]
+    assert "RateLimiter.java <-> RateLimiterConfig.java (4 commits)" in prompts[0]
+    assert "Put one in affected_files only if the fix must change it" in prompts[0]
+    assert "- failed | changed RateLimiter.java | reason: tests failed after 3 attempts" in prompts[0]
+    assert "secret patch text" not in prompts[0]      # patches are for the fixer only
+
+
+def test_without_a_graph_the_prompt_has_no_history_section(repo, captured):
+    path, sha = repo
+    prompts, _ = captured
+    request = planner.PlannerRequest(
+        tenant_id="t", repo_path=str(path), bug_description="x",
+        investigation_result=planner.InvestigationResult(**_investigation(sha)), job_id="job-1")
+    asyncio.run(planner.create_plan(request))
+    assert "Repository History for These Files" not in prompts[0]
+
+
+def test_the_base_commit_and_branch_travel_on_to_the_fixer(repo, captured):
+    path, sha = repo
+    _, published = captured
+    asyncio.run(planner.handle_planner_job({
+        "job_id": "job-1", "repo_path": str(path), "repo_url": "https://github.com/o/r", "branch": "main",
+        "base_commit": sha, "investigation_result": _investigation(sha)}))
+    payload = published[-1][1]
+    assert payload["base_commit"] == sha and payload["branch"] == "main"
+    assert planner._graph_calls[-1]["head_sha"] == sha

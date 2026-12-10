@@ -74,6 +74,8 @@ create_topic "review-reply-posted"           3 604800000
 
 # ─── System / operational topics ─────────────────────────────
 create_topic "job-escalated"                 1 2592000000
+# What each job blamed, changed and how its PR ended; git-forensics records it in the graph.
+create_topic "job-outcome"                   3 2592000000
 create_topic "feedback-received"             1 2592000000
 
 # ─── Multi-tenancy / admin ────────────────────────────────────

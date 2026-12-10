@@ -69,6 +69,13 @@ public class JobStateService {
     }
 
     private PipelineMetrics metrics = PipelineMetrics.noop();
+    private JobOutcomePublisher outcomes;
+
+    /** Optional, like metrics: tests that build this directly publish nothing. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setOutcomePublisher(JobOutcomePublisher outcomes) {
+        this.outcomes = outcomes;
+    }
 
     /** Optional, so the many tests that build this directly don't need a registry. */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -143,6 +150,9 @@ public class JobStateService {
         event.setToState(to);
         event.setCreatedAt(now);
         eventRepository.save(event);
+        if (outcomes != null) {
+            outcomes.stateChanged(job, to, reason, now);
+        }
 
         logger.info("Job {}: {} -> {} ({}){}", job.getId(), from, to, actor,
                     reason == null || reason.isBlank() ? "" : " — " + reason);
