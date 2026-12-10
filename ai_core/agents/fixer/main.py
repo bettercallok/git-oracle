@@ -23,7 +23,7 @@ from shared.body_limit import BodySizeLimitMiddleware
 from shared.safe_paths import UnsafePathError, partition_safe, resolve_within, safe_read_text
 from shared.git_context import commit_diff
 from shared.file_refs import extract_file_paths_from_text, related_tests, tracked_files
-from shared.graph_context import fetch_graph_context
+from shared.graph_context import fetch_graph_context, format_earlier_attempts
 from shared.clone_auth import fetch_clone_token, git_auth_env
 from shared.limits import PATCH_LINE_LIMIT, count_changed_lines
 from shared.repo_refs import InvalidRepoRefError, is_within_workspace_root, validate_branch, validate_repo_url
@@ -289,9 +289,13 @@ async def repository_context(request: FixerRequest, src_path: str, affected_file
     if blocks:
         out += ("\nTests That Exercise This Code (read-only: do not edit them; your change must keep them passing):\n"
                 + "\n".join(blocks) + "\n")
-    if fixes or blocks:
-        await report_event(request.job_id, "fixer", "Shown earlier fixes and tests from the repository",
-                           details={"earlier_fixes": len(fixes), "tests": tests})
+    attempts = format_earlier_attempts(graph, request.job_id, with_patches=True)
+    if attempts:
+        out += "\n" + attempts + "\n"
+    n_attempts = len((graph or {}).get("earlierAttempts") or [])
+    if fixes or blocks or n_attempts:
+        await report_event(request.job_id, "fixer", "Shown earlier fixes, attempts and tests from the repository",
+                           details={"earlier_fixes": len(fixes), "tests": tests, "earlier_attempts": n_attempts})
     return out
 
 

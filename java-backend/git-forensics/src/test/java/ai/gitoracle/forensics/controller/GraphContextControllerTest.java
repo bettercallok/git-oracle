@@ -52,7 +52,7 @@ class GraphContextControllerTest {
     void aCommitAlreadyInTheGraphIsAnsweredWithoutSyncing() throws Exception {
         when(sync.authorize(any(), anyString(), any())).thenReturn("o/r");
         when(graph.existingShas("o/r", List.of(SHA))).thenReturn(Set.of(SHA));
-        when(context.context("o/r", List.of("src/a.py"), SHA, 10)).thenReturn(Map.of("candidates", List.of()));
+        when(context.context(UUID.fromString(TENANT), "o/r", List.of("src/a.py"), SHA, 10)).thenReturn(Map.of("candidates", List.of()));
 
         ResponseEntity<Map<String, Object>> response = call(List.of("./src/a.py", "src/a.py"));
 
@@ -66,7 +66,7 @@ class GraphContextControllerTest {
         when(sync.authorize(any(), anyString(), any())).thenReturn("o/r");
         when(graph.existingShas(anyString(), anyList())).thenReturn(Set.of());
         when(sync.sync(any(), anyString(), any(), eq(SHA))).thenThrow(new java.io.IOException("clone failed"));
-        when(context.context(anyString(), anyList(), any(), anyInt())).thenReturn(Map.of("candidates", List.of()));
+        when(context.context(any(), anyString(), anyList(), any(), anyInt())).thenReturn(Map.of("candidates", List.of()));
 
         ResponseEntity<Map<String, Object>> response = call(List.of());
 

@@ -46,9 +46,10 @@ public class Neo4jGraphService {
 
     /**
      * What an ingest writes. A branch ingested at a lower version is read in full again on its next
-     * sync. 2: RENAMED_FROM edges and MODIFIED on renamed files.
+     * sync. 2: RENAMED_FROM edges and MODIFIED on renamed files. 3: is_release, and co-change
+     * without release commits.
      */
-    static final int GRAPH_VERSION = 2;
+    static final int GRAPH_VERSION = 3;
 
     /** Applied once per process before the first write: the graph must match what the writes MERGE on. */
     static final List<String> SCHEMA = List.of(
@@ -57,6 +58,8 @@ public class Neo4jGraphService {
         "CREATE CONSTRAINT constraint_commit_repo_sha IF NOT EXISTS FOR (c:Commit) REQUIRE (c.repo, c.sha) IS UNIQUE",
         "CREATE CONSTRAINT constraint_file_unique IF NOT EXISTS FOR (f:File) REQUIRE (f.path, f.repo) IS UNIQUE",
         "CREATE CONSTRAINT constraint_branch_unique IF NOT EXISTS FOR (b:Branch) REQUIRE (b.repo, b.name) IS UNIQUE",
+        "CREATE CONSTRAINT constraint_job_attempt_unique IF NOT EXISTS FOR (a:JobAttempt) REQUIRE (a.job_id, a.pr_url) IS UNIQUE",
+        "CREATE INDEX index_job_attempt_repo_tenant IF NOT EXISTS FOR (a:JobAttempt) ON (a.repo, a.tenant_id)",
         "CREATE INDEX index_commit_repo IF NOT EXISTS FOR (c:Commit) ON (c.repo)",
         "CREATE INDEX index_commit_timestamp IF NOT EXISTS FOR (c:Commit) ON (c.timestamp)",
         // Older ingests wrote camelCase isBugFix; everything else in the graph is snake_case.
@@ -71,7 +74,7 @@ public class Neo4jGraphService {
         "    c.timestamp = datetime({epochMillis: row.timestamp}), c.is_bug_fix = row.bugFix, " +
         "    c.is_merge = row.merge, c.files_changed = row.filesChanged, " +
         "    c.additions = row.additions, c.deletions = row.deletions, c.parents = row.parents, " +
-        "    c.out_of_order = row.outOfOrder";
+        "    c.out_of_order = row.outOfOrder, c.is_release = row.release";
 
     // Developers are keyed by email (init.cypher's constraint). Without one, by name — rather than
     // merging every email-less author into a single "" node.
@@ -133,10 +136,17 @@ public class Neo4jGraphService {
 
     // Recomputed (SET), never incremented, so re-ingesting the same commits can't inflate counts.
     // Bulk commits are left out: a 300-file reformat says nothing about which files belong together.
+    // Cleared first, so a pair that no longer qualifies (now that release commits don't count)
+    // disappears instead of keeping its old count.
+    private static final String CLEAR_CO_CHANGES =
+        "UNWIND $paths AS path " +
+        "MATCH (:File {repo: $repo, path: path})-[r:CO_CHANGED_WITH]-() " +
+        "DELETE r";
+
     private static final String WRITE_CO_CHANGES =
         "UNWIND $paths AS path " +
         "MATCH (f:File {repo: $repo, path: path})<-[:MODIFIED]-(c:Commit {repo: $repo})-[:MODIFIED]->(g:File) " +
-        "WHERE c.files_changed <= $maxFiles AND g <> f " +
+        "WHERE c.files_changed <= $maxFiles AND g <> f AND NOT coalesce(c.is_release, false) " +
         "WITH f, g, count(DISTINCT c) AS together WHERE together >= $minCount " +
         "MERGE (f)-[r:CO_CHANGED_WITH]-(g) " +
         "SET r.count = together";
@@ -216,6 +226,9 @@ public class Neo4jGraphService {
 
         List<String> touched = new ArrayList<>(coChangeCandidates(history.commits(), coChangeMaxFiles));
         for (int i = 0; i < touched.size(); i += BATCH_SIZE) {
+            run(CLEAR_CO_CHANGES, repo, Map.of("paths", touched.subList(i, Math.min(touched.size(), i + BATCH_SIZE))));
+        }
+        for (int i = 0; i < touched.size(); i += BATCH_SIZE) {
             run(WRITE_CO_CHANGES, repo, Map.of(
                 "paths", touched.subList(i, Math.min(touched.size(), i + BATCH_SIZE)),
                 "maxFiles", coChangeMaxFiles,
@@ -287,6 +300,7 @@ public class Neo4jGraphService {
             // its author's other commits of that time weren't read, so it can't count towards a
             // bug rate. A normal read of the same commit later sets this back to false.
             row.put("outOfOrder", outOfOrder.contains(c.sha()));
+            row.put("release", ReleaseClassifier.isRelease(c.message()));
             rows.add(row);
         }
         return rows;
@@ -304,7 +318,7 @@ public class Neo4jGraphService {
     static Set<String> coChangeCandidates(List<GitHistoryReader.CommitData> commits, int maxFiles) {
         Set<String> paths = new LinkedHashSet<>();
         for (GitHistoryReader.CommitData c : commits) {
-            if (c.files().size() >= 2 && c.filesChanged() <= maxFiles) {
+            if (c.files().size() >= 2 && c.filesChanged() <= maxFiles && !ReleaseClassifier.isRelease(c.message())) {
                 c.files().forEach(f -> paths.add(f.path()));
             }
         }

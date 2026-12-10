@@ -44,6 +44,8 @@ public final class KafkaTopics {
     public static final String JOB_DLQ = "job.events.dlq";
 
     public static final String JOB_ESCALATED = "job-escalated";
+    /** A job reached an outcome worth learning from (JobOutcomeEvent); git-forensics records it in the graph. */
+    public static final String JOB_OUTCOME = "job-outcome";
     public static final String FEEDBACK_RECEIVED = "feedback-received";
     public static final String AUDIT_EVENT = "audit-event";
 }

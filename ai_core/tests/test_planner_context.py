@@ -112,7 +112,9 @@ def test_the_planner_sees_the_files_history_and_co_changes_as_context(repo, capt
     async def graph(**kwargs):
         calls.append(kwargs)
         return {"candidates": [], "fileHistory": [{"file": "RateLimiter.java", "commits": 7, "bugsTracedHere": 2}],
-                "coChanged": [{"file": "RateLimiter.java", "changesWith": "RateLimiterConfig.java", "count": 4}]}
+                "coChanged": [{"file": "RateLimiter.java", "changesWith": "RateLimiterConfig.java", "count": 4}],
+                "earlierAttempts": [{"jobId": "old", "state": "FAILED", "reason": "tests failed after 3 attempts",
+                                     "files": ["RateLimiter.java"], "patch": "secret patch text"}]}
 
     monkeypatch.setattr(planner, "fetch_graph_context", graph)
     request = planner.PlannerRequest(
@@ -126,6 +128,8 @@ def test_the_planner_sees_the_files_history_and_co_changes_as_context(repo, capt
     assert "2 earlier bug(s) traced to lines in this file" in prompts[0]
     assert "RateLimiter.java <-> RateLimiterConfig.java (4 commits)" in prompts[0]
     assert "Put one in affected_files only if the fix must change it" in prompts[0]
+    assert "- failed | changed RateLimiter.java | reason: tests failed after 3 attempts" in prompts[0]
+    assert "secret patch text" not in prompts[0]      # patches are for the fixer only
 
 
 def test_without_a_graph_the_prompt_has_no_history_section(repo, captured):

@@ -19,7 +19,7 @@ from shared.job_events import report_event
 from shared.body_limit import BodySizeLimitMiddleware
 from shared.file_refs import report_files, resolve_references, tracked_files
 from shared.git_context import commit_diff
-from shared.graph_context import fetch_graph_context, format_file_notes
+from shared.graph_context import fetch_graph_context, format_earlier_attempts, format_file_notes
 from shared.line_blame import blame_frames, frame_lines
 
 logging.basicConfig(level=logging.INFO)
@@ -220,6 +220,7 @@ async def investigate(request: InvestigationRequest):
             "(sha | date | author | subject | score | why):\n"
             f"{candidate_table(graph_candidates)}\n\n"
             f"{format_file_notes(graph)}\n\n"
+            f"{format_earlier_attempts(graph, request.job_id)}\n\n"
             "What the top candidates changed:\n" + ("\n\n".join(diffs) or "Not available.")
         )
         instruction = (

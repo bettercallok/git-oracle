@@ -87,6 +87,24 @@ public class GraphContextService {
         "UNWIND fixes AS fix " +
         "RETURN asked AS file, fix.sha AS sha, fix.message AS message, fix.timestamp AS timestamp, fix.path AS pathThen";
 
+    /**
+     * This tenant's earlier jobs (OutcomeGraphService) that changed one of the files or blamed one
+     * of the candidate commits: what was tried, and whether a human merged or closed it.
+     */
+    static final String EARLIER_ATTEMPTS =
+        "MATCH (a:JobAttempt {repo: $repo}) " +
+        "WHERE a.tenant_id = $tenantId " +
+        "  AND (EXISTS { (a)-[:CHANGED]->(f:File) WHERE f.path IN $files } " +
+        "       OR EXISTS { (a)-[:BLAMED]->(c:Commit) WHERE c.sha IN $shas }) " +
+        "RETURN a.job_id AS jobId, a.pr_url AS prUrl, a.state AS state, a.reason AS reason, " +
+        "       a.root_commit AS blamedCommit, a.changed_at AS changedAt, a.patch AS patch, " +
+        "       [(a)-[:CHANGED]->(f:File) | f.path] AS files " +
+        "ORDER BY a.changed_at DESC LIMIT $limit";
+
+    static final int EARLIER_ATTEMPTS_LIMIT = 5;
+    static final int ATTEMPT_PATCH_CHARS = 3000;
+    static final String DEFAULT_TENANT = "00000000-0000-0000-0000-000000000000";
+
     static final String FILE_HISTORY =
         "UNWIND $files AS path " +
         "OPTIONAL MATCH (f:File {repo: $repo, path: path}) " +
@@ -99,17 +117,39 @@ public class GraphContextService {
         "OPTIONAL MATCH (c:Commit {repo: $repo})-[:MODIFIED]->(x:File {repo: $repo}) WHERE f IS NOT NULL AND x.path IN names " +
         "RETURN path, f IS NOT NULL AS known, bugs, count(DISTINCT c) AS commits, toString(max(c.timestamp)) AS lastChanged";
 
+    /**
+     * Files that change with the requested ones, ranked by {@code strength}: each commit that
+     * changed both counts 1 / (files it changed - 1), so two files edited together in a 2-file
+     * commit count 1, in a 20-file commit about 0.05. By raw count, files that change with
+     * everything (pyproject.toml, a package __init__) led every list on psf/requests, through
+     * repo-wide commits such as "Move to src directory" or "Add inline types"; weighted, each
+     * file's own test file and its closest modules lead. Release and bulk commits don't count.
+     */
     static final String CO_CHANGED =
         "UNWIND $files AS path " +
-        "MATCH (:File {repo: $repo, path: path})-[r:CO_CHANGED_WITH]-(g:File) " +
+        "MATCH (f:File {repo: $repo, path: path})-[r:CO_CHANGED_WITH]-(g:File) " +
         "WHERE NOT g.path IN $files " +
-        "RETURN path AS file, g.path AS changesWith, r.count AS count " +
-        "ORDER BY count DESC, changesWith LIMIT 15";
+        "CALL { " +
+        "  WITH f, g " +
+        "  MATCH (f)<-[:MODIFIED]-(c:Commit)-[:MODIFIED]->(g) " +
+        "  WHERE c.files_changed <= $maxFiles AND c.files_changed > 1 AND NOT coalesce(c.is_release, false) " +
+        "  RETURN round(sum(1.0 / (c.files_changed - 1)), 2) AS strength " +
+        "} " +
+        "RETURN path AS file, g.path AS changesWith, r.count AS count, strength " +
+        "ORDER BY strength DESC, count DESC, changesWith LIMIT 15";
 
     private final Neo4jClient neo4jClient;
+    private final int coChangeMaxFiles;
 
     public GraphContextService(Neo4jClient neo4jClient) {
+        this(neo4jClient, 30);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public GraphContextService(Neo4jClient neo4jClient,
+                               @org.springframework.beans.factory.annotation.Value("${gitoracle.forensics.co-change.max-files-per-commit:30}") int coChangeMaxFiles) {
         this.neo4jClient = neo4jClient;
+        this.coChangeMaxFiles = coChangeMaxFiles;
     }
 
     /**
@@ -117,6 +157,13 @@ public class GraphContextService {
      * @param headSha the job's commit; candidates are no newer than it (null = no limit)
      */
     public Map<String, Object> context(String repo, List<String> files, String headSha, int limit) {
+        return context(null, repo, files, headSha, limit);
+    }
+
+    /**
+     * @param tenantId whose earlier jobs to include (null = the default tenant, as everywhere)
+     */
+    public Map<String, Object> context(java.util.UUID tenantId, String repo, List<String> files, String headSha, int limit) {
         long before = Long.MAX_VALUE;
         if (headSha != null) {
             Long headMillis = neo4jClient.query(
@@ -173,7 +220,8 @@ public class GraphContextService {
             m.put("lastChanged", r.get("lastChanged"));
             return m;
         }).toList());
-        out.put("coChanged", known.isEmpty() ? List.of() : rows(CO_CHANGED, Map.of("repo", repo, "files", known)));
+        out.put("coChanged", known.isEmpty() ? List.of()
+            : rows(CO_CHANGED, Map.of("repo", repo, "files", known, "maxFiles", coChangeMaxFiles)));
         if (known.isEmpty()) {
             out.put("pastFixes", List.of());
         } else {
@@ -181,7 +229,22 @@ public class GraphContextService {
             fixParams.put("perFile", PAST_FIXES_PER_FILE);
             out.put("pastFixes", rows(PAST_FIXES, fixParams));
         }
+        List<String> shas = candidates.stream().map(c -> (String) c.get("sha")).toList();
+        out.put("earlierAttempts", known.isEmpty() && shas.isEmpty() ? List.of() : rows(EARLIER_ATTEMPTS, Map.of(
+                "repo", repo,
+                "tenantId", tenantId == null ? DEFAULT_TENANT : tenantId.toString(),
+                "files", known, "shas", shas, "limit", EARLIER_ATTEMPTS_LIMIT))
+            .stream().map(GraphContextService::clipPatch).toList());
         return out;
+    }
+
+    private static Map<String, Object> clipPatch(Map<String, Object> row) {
+        Map<String, Object> m = new LinkedHashMap<>(row);
+        Object patch = m.get("patch");
+        if (patch instanceof String p && p.length() > ATTEMPT_PATCH_CHARS) {
+            m.put("patch", p.substring(0, ATTEMPT_PATCH_CHARS) + "\n[...patch truncated]");
+        }
+        return m;
     }
 
     private List<Map<String, Object>> rows(String cypher, Map<String, Object> params) {

@@ -62,7 +62,7 @@ def test_earlier_fixes_and_tests_are_shown(repo, quiet, monkeypatch):
     assert seen[0]["head_sha"] == fix and seen[0]["files"] == ["src/cart.py"]
     assert "Earlier Bug Fixes in These Files" in text and "-    return sum(xs[1:])" in text
     assert "--- tests/test_cart.py ---" in text and "assert total([1, 2]) == 3" in text
-    assert quiet[-1][1]["details"] == {"earlier_fixes": 1, "tests": ["tests/test_cart.py"]}
+    assert quiet[-1][1]["details"] == {"earlier_fixes": 1, "tests": ["tests/test_cart.py"], "earlier_attempts": 0}
 
 
 def test_the_suspect_commit_is_not_repeated_and_no_graph_still_finds_tests(repo, quiet, monkeypatch):
@@ -94,3 +94,25 @@ def test_related_tests_by_graph_then_by_name():
     assert related_tests(["pkg/cart.go"], tracked) == ["pkg/cart_test.go"]
     # a test file the plan already edits is not shown twice
     assert related_tests(["pkg/cart.go", "pkg/cart_test.go"], tracked) == []
+
+
+
+def test_earlier_attempts_show_what_was_accepted_and_what_not_to_repeat(repo, quiet, monkeypatch):
+    path, fix = repo
+
+    async def graph(**kwargs):
+        return {"candidates": [], "earlierAttempts": [
+            {"jobId": "j", "prUrl": "https://github.com/o/cart/pull/9", "state": "PR_CLOSED",
+             "reason": "PR closed without merging", "blamedCommit": fix, "files": ["src/cart.py"],
+             "patch": "--- a/src/cart.py\n+++ b/src/cart.py\n-    return sum(xs)\n+    return sum(xs) + 0\n"},
+            {"jobId": "other", "prUrl": "https://github.com/o/cart/pull/3", "state": "PR_MERGED",
+             "files": ["src/cart.py"], "patch": "--- a/src/cart.py\n+++ b/src/cart.py\n+# merged\n"}]}
+
+    monkeypatch.setattr(fixer, "fetch_graph_context", graph)
+    text = asyncio.run(fixer.repository_context(_request(), str(path), ["src/cart.py"]))
+
+    assert "- PR closed without merging (an earlier attempt of this same job) | https://github.com/o/cart/pull/9" in text
+    assert "Its patch (not accepted — do not repeat it):" in text and "+    return sum(xs) + 0" in text
+    assert "- PR merged | https://github.com/o/cart/pull/3" in text
+    assert "Its patch (accepted — this is how the change was made):" in text
+    assert quiet[-1][1]["details"]["earlier_attempts"] == 2

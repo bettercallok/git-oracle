@@ -215,8 +215,10 @@ class Neo4jGraphIntegrationTest {
 
         assertThat((List<Map<String, Object>>) answer.get("fileHistory")).singleElement()
             .satisfies(f -> assertThat(f).containsEntry("file", "cart.py").containsEntry("bugsTracedHere", 1L));
+        // two 2-file commits changed cart.py and prices.py together: strength 1 + 1
         assertThat((List<Map<String, Object>>) answer.get("coChanged")).singleElement()
-            .satisfies(c -> assertThat(c).containsEntry("changesWith", "prices.py").containsEntry("count", 2L));
+            .satisfies(c -> assertThat(c).containsEntry("changesWith", "prices.py").containsEntry("count", 2L)
+                .containsEntry("strength", 2.0));
 
         // The earlier fix to cart.py, for the fixer to see how bugs here get fixed.
         assertThat((List<Map<String, Object>>) answer.get("pastFixes")).singleElement()
@@ -303,6 +305,73 @@ class Neo4jGraphIntegrationTest {
 
         client.query("MATCH (b:Branch) SET b.graph_version = " + Neo4jGraphService.GRAPH_VERSION).run();
         assertThat(graph.lastIngestedSha(REPO, "main")).contains("abc");
+    }
+
+    private static ai.gitoracle.core.kafka.event.JobOutcomeEvent outcome(java.util.UUID job, java.util.UUID tenant, String state,
+                                                                         String pr, String root, long at) {
+        return ai.gitoracle.core.kafka.event.JobOutcomeEvent.builder().jobId(job).tenantId(tenant)
+            .repoUrl("https://github.com/owner/shop").errorId("err").state(state).reason(state + " reason")
+            .rootCommit(root).prUrl(pr).changedAtMillis(at)
+            .patch("--- a/cart.py\n+++ b/cart.py\n@@ -1 +1 @@\n-x\n+y\n").build();
+    }
+
+    /** Phase 3: what each job blamed and changed, and how it ended, for later jobs to see. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void jobOutcomesAreRecordedPerAttemptAndShownOnlyToTheirTenant(@TempDir Path dir) throws Exception {
+        Neo4jGraphService graph = new Neo4jGraphService(client, 30, 2);
+        OutcomeGraphService outcomes = new OutcomeGraphService(client, graph);
+        GraphContextService context = new GraphContextService(client);
+        String bugSha;
+        try (TestRepo repo = shop(dir)) {
+            bugSha = repo.git.log().setMaxCount(2).call().iterator().next().getParent(0).name();
+            graph.ingest(REPO, reader.readHistory(repo.git, null, 100), List.of());
+        }
+        java.util.UUID tenant = java.util.UUID.randomUUID();
+        java.util.UUID other = java.util.UUID.randomUUID();
+        java.util.UUID job = java.util.UUID.randomUUID();
+        String pr1 = "https://github.com/owner/shop/pull/1";
+        String pr2 = "https://github.com/owner/shop/pull/2";
+
+        assertThat(outcomes.record(outcome(job, tenant, "PR_OPENED", pr1, bugSha, 1_000))).isTrue();
+        assertThat(outcomes.record(outcome(job, tenant, "PR_CLOSED", pr1, bugSha, 2_000))).isTrue();
+        // a late, older event (another partition, or the reconciler racing the webhook) changes nothing
+        assertThat(outcomes.record(outcome(job, tenant, "PR_OPENED", pr1, bugSha, 1_500))).isFalse();
+        // regenerated: a new PR is a new attempt; the closed one keeps its state and patch
+        assertThat(outcomes.record(outcome(job, tenant, "PR_MERGED", pr2, bugSha, 3_000))).isTrue();
+        assertThat(outcomes.record(outcome(java.util.UUID.randomUUID(), other, "PR_MERGED", "https://github.com/owner/shop/pull/9", bugSha, 4_000))).isTrue();
+
+        assertThat(count("MATCH (a:JobAttempt {job_id: '" + job + "'}) RETURN count(a)")).isEqualTo(2);
+        assertThat(count("MATCH (a:JobAttempt {pr_url: '" + pr1 + "', state: 'PR_CLOSED'})-[:BLAMED]->(:Commit {sha: '" + bugSha + "'}) RETURN count(a)")).isEqualTo(1);
+        assertThat(count("MATCH (:JobAttempt {pr_url: '" + pr1 + "'})-[:CHANGED]->(:File {path: 'cart.py'}) RETURN count(*)")).isEqualTo(1);
+
+        List<Map<String, Object>> attempts = (List<Map<String, Object>>)
+            context.context(tenant, REPO, List.of("cart.py"), null, 10).get("earlierAttempts");
+        assertThat(attempts).extracting(a -> a.get("prUrl")).containsExactly(pr2, pr1);   // newest first; not the other tenant's
+        assertThat(attempts.get(1)).containsEntry("state", "PR_CLOSED").containsEntry("blamedCommit", bugSha)
+            .containsEntry("files", List.of("cart.py"));
+        assertThat((String) attempts.get(1).get("patch")).contains("+y");
+        // found through a blamed candidate too, with no files given
+        assertThat((List<?>) context.context(tenant, REPO, List.of(), null, 10).get("earlierAttempts")).hasSize(2);
+        assertThat((List<?>) context.context(java.util.UUID.randomUUID(), REPO, List.of("cart.py"), null, 10).get("earlierAttempts")).isEmpty();
+
+        // unusable events are ignored
+        assertThat(outcomes.record(ai.gitoracle.core.kafka.event.JobOutcomeEvent.builder().jobId(job).state("FAILED")
+            .repoUrl("file:///etc").build())).isFalse();
+    }
+
+    @Test
+    void releaseCommitsDontMakeFilesLookRelated(@TempDir Path dir) throws Exception {
+        Neo4jGraphService graph = new Neo4jGraphService(client, 30, 2);
+        try (TestRepo repo = new TestRepo(dir)) {
+            repo.write("pkg/__init__.py", "v = 1\n").write("pyproject.toml", "v = 1\n").commit("Initial");
+            repo.write("pkg/__init__.py", "v = 2\n").write("pyproject.toml", "v = 2\n").commit("v1.0.1");
+            repo.write("pkg/__init__.py", "v = 3\n").write("pyproject.toml", "v = 3\n").commit("Release v1.0.2");
+            graph.ingest(REPO, reader.readHistory(repo.git, null, 100), List.of());
+        }
+        // only "Initial" counts: once is below min-count 2
+        assertThat(count("MATCH ()-[r:CO_CHANGED_WITH]-() RETURN count(r)")).isZero();
+        assertThat(count("MATCH (c:Commit {is_release: true}) RETURN count(c)")).isEqualTo(2);
     }
 
     @Test

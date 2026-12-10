@@ -17,7 +17,7 @@ from shared.internal_auth import require_internal_token
 from shared.job_events import report_event
 from shared.body_limit import BodySizeLimitMiddleware
 from shared.git_context import commit_diff
-from shared.graph_context import fetch_graph_context, format_file_notes
+from shared.graph_context import fetch_graph_context, format_earlier_attempts, format_file_notes
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -108,6 +108,12 @@ Repository History for These Files (from the repository graph):
 Files that usually change together with the affected ones are listed so you can judge whether this fix
 needs them too. Put one in affected_files only if the fix must change it.
 """ if file_notes else "")
+    attempts = format_earlier_attempts(graph, request.job_id)
+    if attempts:
+        history_block += f"""
+{attempts}
+Plan around what was turned down before: a closed or failed attempt's approach should not be repeated.
+"""
     prompt_text = f"""
 {base_prompt}
 

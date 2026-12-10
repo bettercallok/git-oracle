@@ -88,7 +88,52 @@ def format_file_notes(graph: Optional[Dict[str, Any]], max_co_changed: int = 8) 
                      f"{f.get('bugsTracedHere')} earlier bug(s) traced to lines in this file")
     co = graph.get("coChanged") or []
     if co:
-        notes.append("Files that usually change together with them:")
-        notes.extend(f"- {c.get('file')} <-> {c.get('changesWith')} ({c.get('count')} commits)"
+        notes.append("Files that usually change together with them (strongest first; a commit that changed "
+                     "only the two counts 1, one spread over many files counts little):")
+        notes.extend(f"- {c.get('file')} <-> {c.get('changesWith')} ({c.get('count')} commits"
+                     + (f", strength {c.get('strength')}" if c.get("strength") is not None else "") + ")"
                      for c in co[:max_co_changed])
     return "\n".join(notes)
+
+
+_STATE_LABELS = {
+    "PR_MERGED": "PR merged",
+    "PR_CLOSED": "PR closed without merging",
+    "PR_OPENED": "PR opened, not merged yet",
+    "FAILED": "failed",
+    "ESCALATED": "escalated to a human",
+}
+# What a human (or the pipeline) turned down: worth not repeating.
+REJECTED_STATES = {"PR_CLOSED", "FAILED", "ESCALATED"}
+
+
+def format_earlier_attempts(graph: Optional[Dict[str, Any]], job_id: str = "", with_patches: bool = False) -> str:
+    """This tenant's earlier GitOracle jobs on the same files or commits, and how each ended.
+
+    With patches (for the fixer), a merged one is shown as accepted and a closed, failed or
+    escalated one as something not to repeat. Empty when there are none.
+    """
+    attempts = (graph or {}).get("earlierAttempts") or []
+    if not attempts:
+        return ""
+    lines = ["Earlier GitOracle attempts on these files (most recent first):"]
+    for a in attempts:
+        state = str(a.get("state") or "")
+        label = _STATE_LABELS.get(state, state.lower() or "unknown")
+        own = " (an earlier attempt of this same job)" if job_id and a.get("jobId") == job_id else ""
+        parts = [f"- {label}{own}"]
+        if a.get("prUrl"):
+            parts.append(str(a["prUrl"]))
+        if a.get("blamedCommit"):
+            parts.append(f"blamed {str(a['blamedCommit'])[:12]}")
+        if a.get("files"):
+            parts.append("changed " + ", ".join(a["files"][:5]))
+        if a.get("reason") and state in REJECTED_STATES:
+            parts.append(f"reason: {str(a['reason'])[:200]}")
+        lines.append(" | ".join(parts))
+        if with_patches and a.get("patch"):
+            verdict = ("accepted — this is how the change was made" if state == "PR_MERGED"
+                       else "not accepted — do not repeat it" if state in REJECTED_STATES
+                       else "not reviewed yet")
+            lines.append(f"  Its patch ({verdict}):\n{a['patch']}")
+    return "\n".join(lines)

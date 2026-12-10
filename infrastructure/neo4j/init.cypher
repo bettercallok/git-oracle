@@ -95,6 +95,7 @@ FOR (j:AgentJob) ON (j.tenant_id);
 //     files_changed: Integer — number of files the commit changed
 //     parents:       [String] — parent SHAs (PARENT_OF is only drawn to parents in the graph)
 //     out_of_order:  Boolean — read only because a fix blamed it; left out of author bug rates
+//     is_release:    Boolean — release or version/dependency bump; left out of co-change
 //     additions:     Integer
 //     deletions:     Integer
 //     is_merge:      Boolean
@@ -187,7 +188,13 @@ FOR (j:AgentJob) ON (j.tenant_id);
 //                                             — SZZ: introducer -> the fix that changed its lines
 // (:File)-[:RENAMED_FROM]->(:File)            — moved or renamed: new path -> former path
 // (:File)-[:CO_CHANGED_WITH { count }]-(:File) — committed together >= min-count times
+//                                               (not counting release or bulk commits)
 //                                               (direction not meaningful; query it undirected)
+//
+// (:JobAttempt {job_id, pr_url, tenant_id, repo, state, reason, root_commit, patch, changed_at})
+//     -[:BLAMED]->(:Commit)  -[:CHANGED]->(:File)
+//                                             — what each job tried and how it ended (job-outcome);
+//                                               one node per (job, PR URL); read only for its tenant
 //
 // Planned, not written yet:
 // (:Commit)-[:INTRODUCED]->(:Bug)             — causal attribution

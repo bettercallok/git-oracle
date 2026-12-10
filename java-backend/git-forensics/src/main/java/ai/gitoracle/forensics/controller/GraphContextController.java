@@ -3,6 +3,7 @@ package ai.gitoracle.forensics.controller;
 import ai.gitoracle.core.security.RepoRefValidator;
 import ai.gitoracle.forensics.service.GraphContextService;
 import ai.gitoracle.forensics.service.Neo4jGraphService;
+import ai.gitoracle.forensics.service.RepoPaths;
 import ai.gitoracle.forensics.service.RepoSyncService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -12,7 +13,6 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -94,7 +94,7 @@ public class GraphContextController {
                     syncError = e.getMessage();
                 }
             }
-            Map<String, Object> body = new LinkedHashMap<>(context.context(repo, files, headSha, limit));
+            Map<String, Object> body = new LinkedHashMap<>(context.context(tenantId, repo, files, headSha, limit));
             body.put("synced", synced);
             if (syncError != null) body.put("syncError", syncError);
             return ResponseEntity.ok(body);
@@ -106,21 +106,7 @@ public class GraphContextController {
 
     /** Repository-relative paths only, deduplicated; at most MAX_FILES. They are only compared, never opened. */
     static List<String> cleanFiles(List<String> files) {
-        if (files == null) return List.of();
-        List<String> out = new ArrayList<>();
-        for (String raw : files) {
-            if (raw == null) continue;
-            String f = raw.strip();
-            while (f.startsWith("./")) f = f.substring(2);
-            if (f.isEmpty() || f.length() > 500 || f.startsWith("/") || f.contains("\\")
-                    || f.equals("..") || f.startsWith("../") || f.contains("/../") || f.endsWith("/..")
-                    || f.chars().anyMatch(Character::isISOControl)) {
-                throw new IllegalArgumentException("not a repository-relative path: " + raw);
-            }
-            if (!out.contains(f)) out.add(f);
-            if (out.size() >= MAX_FILES) break;
-        }
-        return out;
+        return RepoPaths.clean(files, MAX_FILES);
     }
 
     private static ResponseEntity<Map<String, Object>> error(HttpStatus status, String message) {
