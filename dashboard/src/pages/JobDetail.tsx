@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import { useParams, Link, useLocation } from 'react-router-dom';
+import type { JobCreatedState } from '../components/FixRequestForm';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   CheckCircle2, Loader2, GitPullRequest, GitPullRequestClosed, RefreshCw, Send,
@@ -119,6 +120,8 @@ export default function JobDetail() {
   const queryClient = useQueryClient();
   const [instructions, setInstructions] = useState('');
   const [feedbackSent, setFeedbackSent] = useState(false);
+  // Set when this person just started the job from the fix form.
+  const created = (useLocation().state as JobCreatedState | null)?.jobCreated;
 
   const { data: job, isLoading, isError } = useQuery({
     queryKey: ['job', jobId],
@@ -198,6 +201,16 @@ export default function JobDetail() {
           </a>
         </>}
       />
+
+      {created && (
+        <div style={{ marginBottom: 16 }}>
+          <Alert tone="success" title="Job queued">
+            {created.investigateFirst
+              ? 'The investigator is looking through the history now. Each stage appears below as it happens.'
+              : 'The fixer has your instruction and is writing a patch now.'}
+          </Alert>
+        </div>
+      )}
 
       {/* Pipeline progress */}
       <div className="card" style={{ marginBottom: 16 }}>

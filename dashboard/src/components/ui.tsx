@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { AlertCircle, AlertTriangle, ArrowLeft, CheckCircle2, Info, Loader2 } from 'lucide-react';
+import { useChangeCount } from '../utils/useChangeCount';
 
 /* ─── Page header ───────────────────────────────────────────────────────── */
 
@@ -28,6 +29,31 @@ export function PageHeader({
       </div>
       {actions && <div className="page-header-actions">{actions}</div>}
     </header>
+  );
+}
+
+/* ─── Metrics ─────────────────────────────────────────────────────────── */
+
+/**
+ * A count shown at its real value from the first render. When it changes the
+ * number gets a short emphasis, once; it never counts up.
+ */
+export function Metric({
+  label, value, detail, tone,
+}: {
+  label: ReactNode;
+  /** A plain value: it is compared between renders to spot a change. */
+  value: string | number;
+  detail?: ReactNode;
+  tone?: 'review' | 'danger' | 'success' | 'info';
+}) {
+  const changes = useChangeCount(value);
+  return (
+    <div className={`metric ${tone ? `metric-${tone}` : ''}`}>
+      <div className="metric-label">{label}</div>
+      <div key={changes} className={`metric-value ${changes > 0 ? 'value-changed' : ''}`}>{value}</div>
+      {detail && <div className="metric-detail">{detail}</div>}
+    </div>
   );
 }
 
