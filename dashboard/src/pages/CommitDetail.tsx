@@ -1,15 +1,17 @@
-import { useState, useRef, useEffect } from 'react';
-import { useParams, useSearchParams, useNavigate, Link } from 'react-router-dom';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useParams, useSearchParams, useNavigate, useLocation, Link } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import {
-  FileCode2, Loader2, AlertCircle, Copy, Check, ChevronDown, ChevronRight, Send, Wand2,
+  FileCode2, Loader2, AlertCircle, Copy, Check, ChevronRight, Send, Wand2,
   ExternalLink, Sparkles, Info, AlertTriangle, ChevronsDownUp, ChevronsUpDown,
 } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { errorMessage } from '../utils/format';
 import { PageHeader, Alert, EmptyState, LoadingState, Avatar } from '../components/ui';
+import { DURATION, EASE_STRUCTURAL, fadeState, reveal } from '../utils/motion';
+import type { JobCreatedState } from '../components/FixRequestForm';
 
 interface CommitFile {
   filename: string;
@@ -99,51 +101,59 @@ function DiffLine({ line, kind, no }: { line: string; kind: DiffKind; no: number
 
 const KNOWN_STATUS = ['added', 'removed', 'modified', 'renamed'];
 
+/** Lines rendered before "Show all": enough to read, few enough to open instantly. */
+const LINE_CAP = 400;
+
 function FileDiffCard({ file, expanded, onToggle }: { file: CommitFile; expanded: boolean; onToggle: () => void }) {
   const { copied, copy } = useCopy();
-  const lines = file.patch ? numberPatch(file.patch) : [];
+  const [showAll, setShowAll] = useState(false);
+  const lines = useMemo(() => (file.patch ? numberPatch(file.patch) : []), [file.patch]);
+  const shown = showAll ? lines : lines.slice(0, LINE_CAP);
+  const panelId = `diff-${useId()}`;
 
   return (
     <div className="file-diff">
-      <button className={`file-diff-header ${expanded ? 'expanded' : ''}`} onClick={onToggle} aria-expanded={expanded}>
-        {expanded ? <ChevronDown size={14} className="muted" /> : <ChevronRight size={14} className="muted" />}
-        <FileCode2 size={14} className="muted" />
-        <span className="file-diff-name" title={file.filename}>{file.filename}</span>
-        <span className={`file-status ${KNOWN_STATUS.includes(file.status) ? file.status : 'other'}`}>{file.status}</span>
-        {file.additions > 0 && <span className="diff-stat add">+{file.additions}</span>}
-        {file.deletions > 0 && <span className="diff-stat del">−{file.deletions}</span>}
+      {/* Disclosure and copy are sibling buttons: a button can't hold another one. */}
+      <div className={`file-diff-header ${expanded ? 'expanded' : ''}`}>
+        <button type="button" className="file-diff-toggle" onClick={onToggle} aria-expanded={expanded} aria-controls={panelId}>
+          <ChevronRight size={14} className="file-diff-chevron" aria-hidden="true" />
+          <FileCode2 size={14} className="muted" aria-hidden="true" />
+          <span className="file-diff-name" title={file.filename}>{file.filename}</span>
+          <span className={`file-status ${KNOWN_STATUS.includes(file.status) ? file.status : 'other'}`}>{file.status}</span>
+          {file.additions > 0 && <span className="diff-stat add">+{file.additions}</span>}
+          {file.deletions > 0 && <span className="diff-stat del">−{file.deletions}</span>}
+        </button>
         {file.patch && (
-          <span
-            role="button"
-            tabIndex={0}
+          <button
+            type="button"
             className="btn btn-ghost btn-sm btn-icon"
-            style={{ width: 26, height: 26, color: copied ? 'var(--success)' : undefined }}
-            onClick={(e) => { e.stopPropagation(); copy(file.patch!); }}
-            onKeyDown={(e) => { if (e.key === 'Enter') { e.stopPropagation(); copy(file.patch!); } }}
+            style={{ color: copied ? 'var(--success)' : undefined, marginRight: 6 }}
+            onClick={() => copy(file.patch!)}
             title="Copy diff"
-            aria-label={`Copy diff of ${file.filename}`}
+            aria-label={copied ? `Copied the diff of ${file.filename}` : `Copy diff of ${file.filename}`}
           >
-            {copied ? <Check size={13} /> : <Copy size={13} />}
-          </span>
+            {copied ? <Check size={14} /> : <Copy size={14} />}
+          </button>
         )}
-      </button>
+      </div>
 
       <AnimatePresence initial={false}>
         {expanded && (
-          <motion.div
-            key="diff"
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={{ duration: 0.18, ease: 'easeInOut' }}
-            style={{ overflow: 'hidden' }}
-          >
+          <motion.div key="diff" id={panelId} {...reveal}>
             {file.patch ? (
               <div className="diff-body">
-                {lines.map((l, i) => <DiffLine key={i} {...l} />)}
+                {shown.map((l, i) => <DiffLine key={i} {...l} />)}
+                {lines.length > shown.length && (
+                  <div className="diff-more">
+                    <button type="button" className="btn btn-sm" onClick={() => setShowAll(true)}>
+                      Show all {lines.length.toLocaleString()} lines
+                    </button>
+                    <span className="muted">{(lines.length - shown.length).toLocaleString()} more not shown yet</span>
+                  </div>
+                )}
               </div>
             ) : (
-              <div className="muted" style={{ padding: '14px 18px', fontSize: '0.85rem' }}>
+              <div className="muted" style={{ padding: '14px 18px', fontSize: 14 }}>
                 No diff to show — the file is binary, too large, or only renamed.
               </div>
             )}
@@ -169,12 +179,7 @@ function ChatBubble({ msg, repo, sha, shortMessage }: { msg: ChatMessage; repo: 
   const action = msg.suggestedAction && actionConfig[msg.suggestedAction];
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ type: 'spring', stiffness: 300, damping: 28 }}
-      className={`chat-row ${isUser ? 'user' : ''}`}
-    >
+    <motion.div {...fadeState} className={`chat-row ${isUser ? 'user' : ''}`}>
       <div className={`chat-bubble ${msg.isError ? 'error' : ''}`}>{msg.content}</div>
       {action && !isUser && (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
@@ -213,6 +218,9 @@ export default function CommitDetail() {
   const [searchParams] = useSearchParams();
   const repo = searchParams.get('repo') ?? '';
   const navigate = useNavigate();
+  // Where the explorer was (its page of history), so Back returns there.
+  const backTo = (useLocation().state as { from?: string } | null)?.from ?? '/commits';
+  const jobButtonRef = useRef<HTMLButtonElement>(null);
 
   const [activeTab, setActiveTab] = useState<Tab>('diff');
   const { copied, copy } = useCopy();
@@ -246,7 +254,7 @@ export default function CommitDetail() {
   // Escape closes the modal.
   useEffect(() => {
     if (!showJobModal) return;
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !isSubmittingJob) setShowJobModal(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !isSubmittingJob) closeJobModal(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [showJobModal, isSubmittingJob]);
@@ -286,8 +294,13 @@ export default function CommitDetail() {
     }
   };
 
+  function closeJobModal() {
+    setShowJobModal(false);
+    jobButtonRef.current?.focus();
+  }
+
   const submitJob = async () => {
-    if (!jobInstruction.trim()) return;
+    if (!jobInstruction.trim() || isSubmittingJob) return;
     setIsSubmittingJob(true);
     setJobError('');
     try {
@@ -296,7 +309,8 @@ export default function CommitDetail() {
         issueDescription: jobInstruction.trim(),
         targetRepo: repo
       });
-      navigate(`/job/${data.jobId}`);
+      const state: JobCreatedState = { jobCreated: { investigateFirst: true } };
+      navigate(`/job/${data.jobId}`, { state });
     } catch (e) {
       setJobError(errorMessage(e, 'Couldn\'t start the job.'));
       setIsSubmittingJob(false);
@@ -321,7 +335,7 @@ export default function CommitDetail() {
   if (isError || !commit) {
     return (
       <div>
-        <PageHeader backTo="/commits" backLabel="Commits" title="Commit unavailable" />
+        <PageHeader backTo={backTo} backLabel="Commits" title="Commit unavailable" />
         <Alert tone="danger" title="Couldn't load this commit">{errorMessage(error, 'Unknown error')}</Alert>
       </div>
     );
@@ -335,11 +349,12 @@ export default function CommitDetail() {
   return (
     <div>
       <PageHeader
-        backTo="/commits"
+        backTo={backTo}
         backLabel="Commits"
-        title={<span style={{ fontSize: '0.82em', lineHeight: 1.3 }}>{subject}</span>}
+        title={<span className="commit-title">{subject}</span>}
         actions={canWrite ? (
           <button
+            ref={jobButtonRef}
             className="btn btn-primary"
             onClick={() => {
               setJobInstruction(`Fix issue from commit ${commit.shortSha}: ${commit.shortMessage}`);
@@ -383,11 +398,11 @@ export default function CommitDetail() {
       </div>
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
-        <div className="segmented" role="tablist">
-          <button role="tab" aria-selected={activeTab === 'diff'} className={`segmented-item ${activeTab === 'diff' ? 'active' : ''}`} onClick={() => setActiveTab('diff')}>
+        <div className="segmented" role="tablist" aria-label="Commit views">
+          <button role="tab" aria-controls="commit-tab-diff" aria-selected={activeTab === 'diff'} className={`segmented-item ${activeTab === 'diff' ? 'active' : ''}`} onClick={() => setActiveTab('diff')}>
             <FileCode2 size={14} /> Files changed <span className="segmented-count">{commit.filesChanged}</span>
           </button>
-          <button role="tab" aria-selected={activeTab === 'chat'} className={`segmented-item ${activeTab === 'chat' ? 'active' : ''}`} onClick={() => setActiveTab('chat')}>
+          <button role="tab" aria-controls="commit-tab-chat" aria-selected={activeTab === 'chat'} className={`segmented-item ${activeTab === 'chat' ? 'active' : ''}`} onClick={() => setActiveTab('chat')}>
             <Sparkles size={14} /> Ask the analyst {answers > 0 && <span className="segmented-count">{answers}</span>}
           </button>
         </div>
@@ -398,9 +413,10 @@ export default function CommitDetail() {
         )}
       </div>
 
-      <AnimatePresence mode="wait">
+      {/* One tab at a time, swapped at once with a short fade: no wait-mode handoff. */}
+      <AnimatePresence initial={false}>
         {activeTab === 'diff' && (
-          <motion.div key="diff" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.16 }}>
+          <motion.div key="diff" id="commit-tab-diff" role="tabpanel" aria-label="Files changed" {...reveal}>
             {commit.files.length === 0 ? (
               <div className="card"><EmptyState icon={<FileCode2 size={20} />} title="No file changes" description="GitHub returned no diff for this commit." /></div>
             ) : (
@@ -421,7 +437,7 @@ export default function CommitDetail() {
         )}
 
         {activeTab === 'chat' && (
-          <motion.div key="chat" initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: -4 }} transition={{ duration: 0.16 }}>
+          <motion.div key="chat" id="commit-tab-chat" role="tabpanel" aria-label="Ask the analyst" {...reveal}>
             <div className="card flush chat-panel">
               <div className="chat-messages">
                 {chatHistory.length === 0 && (
@@ -441,7 +457,7 @@ export default function CommitDetail() {
                 ))}
 
                 {analyzeMutation.isPending && (
-                  <motion.div initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} className="chat-row">
+                  <motion.div {...fadeState} className="chat-row" role="status">
                     <div className="chat-bubble" style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-muted)' }}>
                       <Loader2 size={14} className="spinner" /> Reading the diff…
                     </div>
@@ -487,17 +503,16 @@ export default function CommitDetail() {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
-            onClick={() => !isSubmittingJob && setShowJobModal(false)}
+            onClick={() => !isSubmittingJob && closeJobModal()}
           >
             <motion.div
               className="modal"
               role="dialog"
               aria-modal="true"
               aria-labelledby="job-modal-title"
-              initial={{ scale: 0.97, opacity: 0, y: 8 }}
-              animate={{ scale: 1, opacity: 1, y: 0 }}
-              exit={{ scale: 0.97, opacity: 0, y: 8 }}
-              transition={{ type: 'spring', damping: 28, stiffness: 340 }}
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0, transition: { duration: DURATION.disclosure, ease: EASE_STRUCTURAL } }}
+              exit={{ opacity: 0, transition: { duration: DURATION.close } }}
               onClick={e => e.stopPropagation()}
             >
               <div className="modal-body">
@@ -522,7 +537,7 @@ export default function CommitDetail() {
                 {jobError && <Alert tone="danger">{jobError}</Alert>}
               </div>
               <div className="modal-footer">
-                <button onClick={() => setShowJobModal(false)} disabled={isSubmittingJob} className="btn btn-ghost">Cancel</button>
+                <button onClick={closeJobModal} disabled={isSubmittingJob} className="btn btn-ghost">Cancel</button>
                 <button onClick={submitJob} disabled={isSubmittingJob || !jobInstruction.trim()} className="btn btn-primary">
                   {isSubmittingJob ? <Loader2 size={15} className="spinner" /> : <Wand2 size={15} />}
                   {isSubmittingJob ? 'Starting…' : 'Start job'}

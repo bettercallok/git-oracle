@@ -1,5 +1,5 @@
 import { useState, useMemo } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { GitCommitHorizontal, ChevronLeft, ChevronRight, Search, FolderGit2, RefreshCw, X, AlertCircle } from 'lucide-react';
 import { useRepos } from '../context/RepoContext';
@@ -60,7 +60,10 @@ const PER_PAGE = 20;
 export default function CommitExplorer() {
   const { activeRepo } = useRepos();
   const navigate = useNavigate();
-  const [page, setPage] = useState(1);
+  // In the URL, so Back from a commit returns to the same page of history.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const page = Math.max(1, Number(searchParams.get('page')) || 1);
+  const setPage = (p: number) => setSearchParams(p > 1 ? { page: String(p) } : {});
   const [search, setSearch] = useState('');
 
   const repo = activeRepo?.fullName ?? null;
@@ -129,7 +132,8 @@ export default function CommitExplorer() {
                 id="commit-search"
                 type="text"
                 className="form-input"
-                style={{ height: 32, fontSize: '0.86rem', paddingRight: 32 }}
+                style={{ height: 36, fontSize: 14, paddingRight: 36 }}
+                aria-label="Filter this page of commits"
                 placeholder="Filter this page by message, author or SHA"
                 value={search}
                 onChange={e => setSearch(e.target.value)}
@@ -177,20 +181,24 @@ export default function CommitExplorer() {
               <table className="table">
                 <thead>
                   <tr>
-                    <th>Commit</th>
-                    <th className="hide-mobile">Author</th>
-                    <th className="num hide-mobile">Changes</th>
-                    <th className="num">When</th>
+                    <th scope="col">Commit</th>
+                    <th scope="col" className="hide-mobile">Author</th>
+                    <th scope="col" className="num hide-mobile">Changes</th>
+                    <th scope="col" className="num">When</th>
                   </tr>
                 </thead>
                 <tbody>
                   {filtered.map(commit => (
                     <tr key={commit.sha} className="clickable"
-                        onClick={() => navigate(`/commits/${commit.sha}?repo=${encodeURIComponent(repo)}`)}>
+                        onClick={() => navigate(`/commits/${commit.sha}?repo=${encodeURIComponent(repo)}`, { state: { from: `/commits${page > 1 ? `?page=${page}` : ''}` } })}>
                       <td style={{ maxWidth: 520 }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                          <span className="mono" style={{ color: 'var(--accent)', flexShrink: 0 }}>{commit.shortSha}</span>
-                          <span className="cell-primary truncate">{commit.shortMessage}</span>
+                          <Link to={`/commits/${commit.sha}?repo=${encodeURIComponent(repo)}`}
+                                state={{ from: `/commits${page > 1 ? `?page=${page}` : ''}` }}
+                                className="mono link" style={{ flexShrink: 0 }} onClick={e => e.stopPropagation()}>
+                            {commit.shortSha}
+                          </Link>
+                          <span className="cell-primary truncate" title={commit.shortMessage}>{commit.shortMessage}</span>
                         </div>
                       </td>
                       <td className="hide-mobile">

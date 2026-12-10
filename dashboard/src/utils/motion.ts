@@ -43,6 +43,16 @@ export const disclosure = {
   exit: { height: 0, opacity: 0, transition: { duration: DURATION.close, ease: EASE_STRUCTURAL } },
 };
 
+/**
+ * Large content (diffs, prompts): a brief fade with no height animation, so
+ * thousands of lines are never laid out frame by frame. Leaves at once.
+ */
+export const reveal = {
+  initial: { opacity: 0 },
+  animate: { opacity: 1, transition: { duration: DURATION.hover, ease: EASE_FEEDBACK } },
+  exit: { opacity: 0, transition: { duration: 0 } },
+};
+
 /** A small message or label appearing in place. */
 export const fadeState = {
   initial: { opacity: 0 },
