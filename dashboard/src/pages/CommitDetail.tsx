@@ -8,7 +8,6 @@ import {
 } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { containerVariants, itemVariants } from '../utils/motion';
 import { errorMessage } from '../utils/format';
 import { PageHeader, Alert, EmptyState, LoadingState, Avatar } from '../components/ui';
 
@@ -321,10 +320,10 @@ export default function CommitDetail() {
 
   if (isError || !commit) {
     return (
-      <motion.div variants={containerVariants} initial="hidden" animate="show">
+      <div>
         <PageHeader backTo="/commits" backLabel="Commits" title="Commit unavailable" />
         <Alert tone="danger" title="Couldn't load this commit">{errorMessage(error, 'Unknown error')}</Alert>
-      </motion.div>
+      </div>
     );
   }
 
@@ -334,7 +333,7 @@ export default function CommitDetail() {
   const answers = chatHistory.filter(m => m.role === 'assistant').length;
 
   return (
-    <motion.div variants={containerVariants} initial="hidden" animate="show">
+    <div>
       <PageHeader
         backTo="/commits"
         backLabel="Commits"
@@ -353,7 +352,7 @@ export default function CommitDetail() {
         ) : undefined}
       />
 
-      <motion.div variants={itemVariants} className="card" style={{ marginBottom: 16 }}>
+      <div className="card" style={{ marginBottom: 16 }}>
         {body && (
           <pre style={{ fontFamily: 'var(--font)', whiteSpace: 'pre-wrap', color: 'var(--text-secondary)', fontSize: '0.9rem', lineHeight: 1.6, marginBottom: 16 }}>
             {body}
@@ -381,9 +380,9 @@ export default function CommitDetail() {
             <span className="diff-stat del">−{commit.deletions}</span>
           </span>
         </div>
-      </motion.div>
+      </div>
 
-      <motion.div variants={itemVariants} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 14, flexWrap: 'wrap' }}>
         <div className="segmented" role="tablist">
           <button role="tab" aria-selected={activeTab === 'diff'} className={`segmented-item ${activeTab === 'diff' ? 'active' : ''}`} onClick={() => setActiveTab('diff')}>
             <FileCode2 size={14} /> Files changed <span className="segmented-count">{commit.filesChanged}</span>
@@ -397,7 +396,7 @@ export default function CommitDetail() {
             {allCollapsed ? <><ChevronsUpDown size={14} /> Expand all</> : <><ChevronsDownUp size={14} /> Collapse all</>}
           </button>
         )}
-      </motion.div>
+      </div>
 
       <AnimatePresence mode="wait">
         {activeTab === 'diff' && (
@@ -533,6 +532,6 @@ export default function CommitDetail() {
           </motion.div>
         )}
       </AnimatePresence>
-    </motion.div>
+    </div>
   );
 }

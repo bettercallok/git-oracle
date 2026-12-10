@@ -1,8 +1,6 @@
 import type { ReactNode } from 'react';
-import { motion } from 'framer-motion';
 import { Link } from 'react-router-dom';
 import { AlertCircle, AlertTriangle, ArrowLeft, CheckCircle2, Info, Loader2 } from 'lucide-react';
-import { itemVariants } from '../utils/motion';
 
 /* ─── Page header ───────────────────────────────────────────────────────── */
 
@@ -18,7 +16,7 @@ export function PageHeader({
   backLabel?: string;
 }) {
   return (
-    <motion.header variants={itemVariants} className="page-header">
+    <header className="page-header">
       <div className="page-header-main">
         {backTo ? (
           <Link to={backTo} className="page-eyebrow"><ArrowLeft size={13} /> {backLabel ?? 'Back'}</Link>
@@ -29,7 +27,7 @@ export function PageHeader({
         {description && <p className="page-description">{description}</p>}
       </div>
       {actions && <div className="page-header-actions">{actions}</div>}
-    </motion.header>
+    </header>
   );
 }
 
@@ -85,6 +83,21 @@ export function EmptyState({
       <div className="empty-title">{title}</div>
       {description && <div className="empty-desc">{description}</div>}
       {action && <div className="empty-action">{action}</div>}
+    </div>
+  );
+}
+
+/**
+ * What a page shows while its code loads: shaped like a page (title, summary
+ * row, list), so the layout doesn't jump when the real content arrives.
+ */
+export function PageSkeleton() {
+  return (
+    <div role="status" aria-label="Loading page">
+      <div className="skeleton" style={{ width: 220, height: 36, marginBottom: 12 }} />
+      <div className="skeleton" style={{ width: 'min(520px, 90%)', height: 16, marginBottom: 32 }} />
+      <div className="skeleton" style={{ width: '100%', height: 88, marginBottom: 20, borderRadius: 'var(--radius-lg)' }} />
+      <div className="skeleton" style={{ width: '100%', height: 320, borderRadius: 'var(--radius-lg)' }} />
     </div>
   );
 }

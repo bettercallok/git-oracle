@@ -1,12 +1,10 @@
 import { useMemo, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import { useQuery } from '@tanstack/react-query';
 import { Activity, CheckCircle2, AlertTriangle, Layers, Search, Wand2, Inbox, WifiOff, XCircle } from 'lucide-react';
 import { apiClient } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { stateMeta, isRunning, isSucceeded, GROUPS, type StateGroup } from '../utils/jobState';
-import { containerVariants, itemVariants } from '../utils/motion';
 import { formatNumber, formatTime, relativeTime, shortRepo } from '../utils/format';
 import { useNumberTicker } from '../utils/useNumberTicker';
 import { PageHeader, EmptyState, LoadingState } from '../components/ui';
@@ -124,14 +122,14 @@ export default function JobFeed() {
   }, [jobs, filter, query]);
 
   return (
-    <motion.div variants={containerVariants} initial="hidden" animate="show">
+    <div>
       <PageHeader
         title="Jobs"
         description="Every bug GitOracle is working on, from first report to pull request. Updates live."
         actions={canWrite ? <Link to="/fix" className="btn btn-primary"><Wand2 size={15} /> Ask to fix</Link> : undefined}
       />
 
-      <motion.div variants={itemVariants} className="stat-grid">
+      <div className="stat-grid">
         <div className="card">
           <div className="stat-head">
             <span className="stat-label">Total jobs</span>
@@ -187,9 +185,9 @@ export default function JobFeed() {
             )}
           </div>
         </div>
-      </motion.div>
+      </div>
 
-      <motion.div variants={itemVariants} className="table-container">
+      <div className="table-container">
         <div className="table-toolbar">
           <div className="chip-group" role="tablist" aria-label="Filter jobs">
             {FILTERS.map(f => {
@@ -275,7 +273,7 @@ export default function JobFeed() {
             </table>
           </div>
         )}
-      </motion.div>
-    </motion.div>
+      </div>
+    </div>
   );
 }

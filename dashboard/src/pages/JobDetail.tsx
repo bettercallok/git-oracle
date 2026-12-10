@@ -9,7 +9,6 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { stateMeta, isRunning, PIPELINE_STAGES, stageIndex } from '../utils/jobState';
-import { containerVariants, itemVariants } from '../utils/motion';
 import { duration, formatNumber, formatTime, shortRepo, shortSha } from '../utils/format';
 import { PageHeader, Alert, EmptyState, LoadingState } from '../components/ui';
 import TraceViewer from '../components/TraceViewer';
@@ -174,7 +173,7 @@ export default function JobDetail() {
   const prUnverified = !!lastPrOpened?.message?.includes(UNVERIFIED_MARKER);
 
   return (
-    <motion.div variants={containerVariants} initial="hidden" animate="show">
+    <div>
       <PageHeader
         backTo="/"
         backLabel="All jobs"
@@ -201,7 +200,7 @@ export default function JobDetail() {
       />
 
       {/* Pipeline progress */}
-      <motion.div variants={itemVariants} className="card" style={{ marginBottom: 16 }}>
+      <div className="card" style={{ marginBottom: 16 }}>
         <div className="stepper" style={{ ['--steps' as string]: steps.length }}>
           {steps.map(s => (
             <div key={s.key} className={`step ${s.status}`}>
@@ -211,9 +210,9 @@ export default function JobDetail() {
             </div>
           ))}
         </div>
-      </motion.div>
+      </div>
 
-      <motion.div variants={itemVariants} className="stat-grid">
+      <div className="stat-grid">
         <div className="card">
           <div className="stat-label">Root cause</div>
           <div className="stat-value sm mono" style={{ marginTop: 10 }}>
@@ -240,10 +239,10 @@ export default function JobDetail() {
           <div className="stat-value" style={{ marginTop: 10 }}>{formatNumber(job.tokenBudgetUsed ?? 0)}</div>
           <div className="stat-subtitle">Across every agent on this job</div>
         </div>
-      </motion.div>
+      </div>
 
       {(needsHuman && job.stateReason) || prClosed || job.prUrl ? (
-        <motion.div variants={itemVariants} className="stack" style={{ marginBottom: 16 }}>
+        <div className="stack" style={{ marginBottom: 16 }}>
           {/* Why it stopped */}
           {needsHuman && job.stateReason && (
             <Alert
@@ -275,11 +274,11 @@ export default function JobDetail() {
               )}
             </Alert>
           )}
-        </motion.div>
+        </div>
       ) : null}
 
       <div className="grid-sidebar">
-        <motion.div variants={itemVariants} className="card">
+        <div className="card">
           <div className="card-header">
             <div>
               <div className="card-title">Timeline</div>
@@ -323,10 +322,10 @@ export default function JobDetail() {
               })}
             </div>
           )}
-        </motion.div>
+        </div>
 
         {/* Human feedback */}
-        {canWrite && <motion.div variants={itemVariants} className="card" style={{ position: 'sticky', top: 24 }}>
+        {canWrite && <div className="card" style={{ position: 'sticky', top: 24 }}>
           <div className="card-title" style={{ marginBottom: 4 }}>
             <RefreshCw size={15} /> Regenerate fix
           </div>
@@ -376,11 +375,11 @@ export default function JobDetail() {
                 : <><Send size={14} /> Regenerate fix</>}
             </button>
           </div>
-        </motion.div>}
+        </div>}
       </div>
 
       {/* Every LLM call this job made, read from its Langfuse trace (one trace per job). */}
-      <motion.div variants={itemVariants} className="card" id="llm-trace" style={{ marginTop: 16, scrollMarginTop: 24 }}>
+      <div className="card" id="llm-trace" style={{ marginTop: 16, scrollMarginTop: 24 }}>
         <div className="card-header">
           <div>
             <div className="card-title"><Activity size={15} /> LLM trace</div>
@@ -389,7 +388,7 @@ export default function JobDetail() {
           {isRunning(status) && <span className="badge badge-accent live">Live</span>}
         </div>
         <TraceViewer jobId={job.id} live={isRunning(status)} />
-      </motion.div>
-    </motion.div>
+      </div>
+    </div>
   );
 }

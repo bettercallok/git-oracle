@@ -2,7 +2,6 @@ import { motion } from 'framer-motion';
 import { Flame, Users, DatabaseZap } from 'lucide-react';
 import { useQuery } from '@tanstack/react-query';
 import { apiClient } from '../api/client';
-import { containerVariants, itemVariants } from '../utils/motion';
 import { PageHeader, EmptyState, LoadingState, Avatar } from '../components/ui';
 
 interface FileRisk {
@@ -48,11 +47,11 @@ export default function RiskHeatmap() {
     />
   );
 
-  if (isLoading) return <motion.div variants={containerVariants} initial="hidden" animate="show">{header}<LoadingState label="Loading risk data…" /></motion.div>;
+  if (isLoading) return <div>{header}<LoadingState label="Loading risk data…" /></div>;
 
   if (isError || !data) {
     return (
-      <motion.div variants={containerVariants} initial="hidden" animate="show">
+      <div>
         {header}
         <div className="card">
           <EmptyState
@@ -61,7 +60,7 @@ export default function RiskHeatmap() {
             description="The git-forensics service or its Neo4j database isn't responding."
           />
         </div>
-      </motion.div>
+      </div>
     );
   }
 
@@ -70,10 +69,10 @@ export default function RiskHeatmap() {
   const maxRate = Math.max(0.01, ...developers.map(d => d.bugRate));
 
   return (
-    <motion.div variants={containerVariants} initial="hidden" animate="show">
+    <div>
       {header}
 
-      <motion.div variants={itemVariants} className="card" style={{ marginBottom: 16 }}>
+      <div className="card" style={{ marginBottom: 16 }}>
         <div className="card-header" style={{ flexWrap: 'wrap' }}>
           <div>
             <div className="card-title"><Flame size={16} /> Files by bug count</div>
@@ -106,9 +105,9 @@ export default function RiskHeatmap() {
             ))}
           </div>
         )}
-      </motion.div>
+      </div>
 
-      <motion.div variants={itemVariants} className="table-container">
+      <div className="table-container">
         <div className="card-header" style={{ margin: 0, padding: '16px 20px', borderBottom: '1px solid var(--border-subtle)' }}>
           <div>
             <div className="card-title"><Users size={16} /> Authors by bug rate</div>
@@ -158,7 +157,7 @@ export default function RiskHeatmap() {
             </table>
           </div>
         )}
-      </motion.div>
-    </motion.div>
+      </div>
+    </div>
   );
 }

@@ -1,18 +1,14 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
-import { BrowserRouter, Routes, Route, Link, NavLink, Navigate, useLocation } from 'react-router-dom';
-import { AnimatePresence, motion } from 'framer-motion';
-import { useQuery } from '@tanstack/react-query';
-import {
-  ShieldAlert, GitMerge, Flame, BarChart3, BrainCircuit, Activity, TerminalSquare,
-  Wand2, FolderGit2, GitCommitHorizontal, Sun, Moon, LogOut, Menu, X, Plus, BookOpen, KeyRound, Users, ScrollText,
-} from 'lucide-react';
+import { lazy, Suspense, useEffect } from 'react';
+import { BrowserRouter, Routes, Route, Link, Navigate, useLocation, useNavigationType } from 'react-router-dom';
+import { MotionConfig, motion } from 'framer-motion';
 import Login from './pages/Login';
-import { RepoProvider, useRepos } from './context/RepoContext';
-import { AuthProvider, useAuth, ROLE_LABEL } from './context/AuthContext';
-import { ThemeProvider, useTheme } from './context/ThemeContext';
+import { RepoProvider } from './context/RepoContext';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import { ThemeProvider } from './context/ThemeContext';
 import { Logo } from './components/Logo';
-import { LoadingState } from './components/ui';
-import { apiClient } from './api/client';
+import { LoadingState, PageSkeleton } from './components/ui';
+import { AppHeader, ContextBar } from './components/Navigation';
+import { pageEnter } from './utils/motion';
 
 // Pages load on first visit instead of all up front: every page used to be in
 // one 548 KB bundle. Login stays eager — the auth guard renders it immediately.
@@ -66,7 +62,7 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
     return (
       <div className="guide-public">
         <header className="guide-public-bar">
-          <Link to="/login" className="sidebar-logo" style={{ padding: 0 }}><Logo size={24} /></Link>
+          <Link to="/login" className="brand"><Logo size={24} /></Link>
           <Link to="/login" className="btn btn-secondary btn-sm">Sign in</Link>
         </header>
         <main className="guide-public-main">
@@ -93,242 +89,65 @@ function AuthGuard({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-function PageWrapper({ children }: { children: React.ReactNode }) {
+/** Code and trace views use the full width; everything else reads at --content-w. */
+const WIDE_PAGES = /^\/(commits\/.+|langfuse)/;
+
+/**
+ * The one owner of page entrance motion. Keyed by path, with no exit
+ * animation: the outgoing page is removed at once, so the incoming one is
+ * available immediately and two pages' controls are never on screen together.
+ */
+function RouteContent() {
+  const location = useLocation();
+  const navigationType = useNavigationType();
+
+  useEffect(() => {
+    const match = PAGE_TITLES.find(([re]) => re.test(location.pathname));
+    document.title = match ? `${match[1]} · GitOracle` : 'GitOracle';
+    // A new page starts at the top; Back and Forward keep the browser's own position.
+    if (navigationType !== 'POP') window.scrollTo(0, 0);
+  }, [location.pathname, navigationType]);
+
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 6 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -4 }}
-      transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-    >
-      <Suspense fallback={<LoadingState />}>
-        {children}
+    <motion.div key={location.pathname} {...pageEnter}>
+      <Suspense fallback={<PageSkeleton />}>
+        <Routes location={location}>
+          <Route path="/login" element={<Login />} />
+          <Route path="/" element={<JobFeed />} />
+          <Route path="/job/:jobId" element={<JobDetail />} />
+          <Route path="/fix" element={<FixCommand />} />
+          <Route path="/repos" element={<RepoManager />} />
+          <Route path="/commits" element={<CommitExplorer />} />
+          <Route path="/commits/:sha" element={<CommitDetail />} />
+          <Route path="/escalations" element={<EscalationQueue />} />
+          <Route path="/risk" element={<RiskHeatmap />} />
+          <Route path="/eval" element={<EvalDashboard />} />
+          <Route path="/langfuse" element={<LangfuseEmbed />} />
+          <Route path="/simulator" element={<Simulator />} />
+          <Route path="/system" element={<SystemStatus />} />
+          {/* The old mock settings page, in case anyone bookmarked it. */}
+          <Route path="/settings" element={<Navigate to="/system" replace />} />
+          <Route path="/guide" element={<DeveloperGuide />} />
+          <Route path="/api-keys" element={<ApiKeys />} />
+          <Route path="/members" element={<Members />} />
+          <Route path="/audit" element={<AuditLog />} />
+        </Routes>
       </Suspense>
     </motion.div>
   );
 }
 
-function AnimatedRoutes() {
-  const location = useLocation();
-
-  useEffect(() => {
-    const match = PAGE_TITLES.find(([re]) => re.test(location.pathname));
-    document.title = match ? `${match[1]} · GitOracle` : 'GitOracle';
-  }, [location.pathname]);
-
-  return (
-    <AnimatePresence mode="wait">
-      <Routes location={location} key={location.pathname}>
-        <Route path="/login" element={<Login />} />
-        <Route path="/" element={<PageWrapper><JobFeed /></PageWrapper>} />
-        <Route path="/job/:jobId" element={<PageWrapper><JobDetail /></PageWrapper>} />
-        <Route path="/fix" element={<PageWrapper><FixCommand /></PageWrapper>} />
-        <Route path="/repos" element={<PageWrapper><RepoManager /></PageWrapper>} />
-        <Route path="/commits" element={<PageWrapper><CommitExplorer /></PageWrapper>} />
-        <Route path="/commits/:sha" element={<PageWrapper><CommitDetail /></PageWrapper>} />
-        <Route path="/escalations" element={<PageWrapper><EscalationQueue /></PageWrapper>} />
-        <Route path="/risk" element={<PageWrapper><RiskHeatmap /></PageWrapper>} />
-        <Route path="/eval" element={<PageWrapper><EvalDashboard /></PageWrapper>} />
-        <Route path="/langfuse" element={<PageWrapper><LangfuseEmbed /></PageWrapper>} />
-        <Route path="/simulator" element={<PageWrapper><Simulator /></PageWrapper>} />
-        <Route path="/system" element={<PageWrapper><SystemStatus /></PageWrapper>} />
-        {/* The old mock settings page, in case anyone bookmarked it. */}
-        <Route path="/settings" element={<Navigate to="/system" replace />} />
-        <Route path="/guide" element={<PageWrapper><DeveloperGuide /></PageWrapper>} />
-        <Route path="/api-keys" element={<PageWrapper><ApiKeys /></PageWrapper>} />
-        <Route path="/members" element={<PageWrapper><Members /></PageWrapper>} />
-        <Route path="/audit" element={<PageWrapper><AuditLog /></PageWrapper>} />
-      </Routes>
-    </AnimatePresence>
-  );
-}
-
-function OrganizationSwitcher() {
-  const { organizations, activeOrganization, role } = useAuth();
-  const [failed, setFailed] = useState(false);
-  if (!activeOrganization) return null;
-
-  const switchTo = (tenantId: string) => {
-    setFailed(false);
-    apiClient.post('/auth/switch-org', { tenantId })
-      // A full page load, so nothing fetched for the last organisation stays on screen.
-      .then(() => { window.location.href = '/'; })
-      .catch(() => setFailed(true));
-  };
-
-  return (
-    <div className="org-switcher">
-      <div className="repo-pill-label">Organisation{role ? ` · ${ROLE_LABEL[role]}` : ''}</div>
-      {organizations.length > 1 ? (
-        <select
-          className="form-select"
-          aria-label="Switch organisation"
-          value={activeOrganization.id}
-          onChange={e => switchTo(e.target.value)}
-        >
-          {organizations.map(organization => (
-            <option key={organization.id} value={organization.id}>{organization.name ?? organization.id}</option>
-          ))}
-        </select>
-      ) : (
-        <div className="org-switcher-name truncate" title={activeOrganization.name ?? undefined}>{activeOrganization.name}</div>
-      )}
-      {failed && <div className="form-error">Couldn't switch. Please try again.</div>}
-    </div>
-  );
-}
-
-function ActiveRepoPill() {
-  const { activeRepo } = useRepos();
-  if (!activeRepo) {
-    return (
-      <NavLink to="/repos" className="repo-pill empty">
-        <div className="repo-pill-name" style={{ color: 'var(--text-secondary)', fontWeight: 450 }}>
-          <Plus size={14} /> Connect a repository
-        </div>
-      </NavLink>
-    );
-  }
-  return (
-    <NavLink to="/repos" className="repo-pill" title="Change the active repository">
-      <div className="repo-pill-label">Active repository</div>
-      <div className="repo-pill-name">
-        <span className="status-dot live" />
-        <span className="truncate">{activeRepo.fullName}</span>
-      </div>
-    </NavLink>
-  );
-}
-
-/** Live count for the Escalations nav item — same query the page itself uses. */
-function useEscalationCount(enabled: boolean) {
-  const { data } = useQuery({
-    queryKey: ['escalations'],
-    queryFn: async () => (await apiClient.get('/escalations')).data as unknown[],
-    // Was 15s against the jobs page's 2s, so the badge visibly lagged the
-    // page's own escalation count after anything changed.
-    refetchInterval: 5000,
-    enabled,
-  });
-  return Array.isArray(data) ? data.length : 0;
-}
-
-const linkClass = ({ isActive }: { isActive: boolean }) => `nav-link ${isActive ? 'active' : ''}`;
-
-function Sidebar({ open }: { open: boolean }) {
-  const { theme, toggleTheme } = useTheme();
-  const { logout, isAuthenticated, user, isPlatformAdmin, canWrite, canManageOrg } = useAuth();
-  const escalations = useEscalationCount(isAuthenticated);
-
-  return (
-    <aside className={`sidebar ${open ? 'open' : ''}`} aria-label="Main navigation">
-      <NavLink to="/" className="sidebar-logo hide-mobile"><Logo size={26} /></NavLink>
-
-      <OrganizationSwitcher />
-      <ActiveRepoPill />
-
-      <div className="sidebar-section">
-        <div className="sidebar-section-label">Pipeline</div>
-        <nav className="sidebar-nav">
-          <NavLink to="/" end className={linkClass}><GitMerge size={16} /> Jobs</NavLink>
-          {canWrite && <NavLink to="/fix" className={linkClass}><Wand2 size={16} /> Ask to fix</NavLink>}
-          <NavLink to="/escalations" className={linkClass}>
-            <ShieldAlert size={16} /> Escalations
-            {escalations > 0 && <span className="nav-hint" style={{ color: 'var(--warning)', background: 'var(--warning-bg)' }}>{escalations}</span>}
-          </NavLink>
-        </nav>
-      </div>
-
-      <div className="sidebar-section">
-        <div className="sidebar-section-label">Code</div>
-        <nav className="sidebar-nav">
-          <NavLink to="/repos" className={linkClass}><FolderGit2 size={16} /> Repositories</NavLink>
-          <NavLink to="/commits" className={linkClass}><GitCommitHorizontal size={16} /> Commits</NavLink>
-          <NavLink to="/risk" className={linkClass}><Flame size={16} /> Risk heatmap</NavLink>
-        </nav>
-      </div>
-
-      <div className="sidebar-section">
-        <div className="sidebar-section-label">Quality</div>
-        <nav className="sidebar-nav">
-          <NavLink to="/eval" className={linkClass}><BarChart3 size={16} /> Evaluations</NavLink>
-          <NavLink to="/langfuse" className={linkClass}><BrainCircuit size={16} /> LLM traces</NavLink>
-        </nav>
-      </div>
-
-      {user && (
-        <div className="sidebar-section">
-          <div className="sidebar-section-label">Organisation</div>
-          <nav className="sidebar-nav">
-            <NavLink to="/members" className={linkClass}><Users size={16} /> Members</NavLink>
-            {canManageOrg && <NavLink to="/audit" className={linkClass}><ScrollText size={16} /> Audit log</NavLink>}
-          </nav>
-        </div>
-      )}
-
-      <div className="sidebar-section">
-        <div className="sidebar-section-label">System</div>
-        <nav className="sidebar-nav">
-          {isPlatformAdmin && (
-            <NavLink to="/simulator" className={linkClass}><TerminalSquare size={16} /> Webhook simulator</NavLink>
-          )}
-          {isPlatformAdmin && (
-            <NavLink to="/system" className={linkClass}><Activity size={16} /> System status</NavLink>
-          )}
-          <NavLink to="/api-keys" className={linkClass}><KeyRound size={16} /> API keys</NavLink>
-        </nav>
-      </div>
-
-      <div className="sidebar-footer">
-        <button
-          className="btn btn-ghost btn-sm"
-          style={{ flex: 1, justifyContent: 'flex-start' }}
-          onClick={logout}
-          title={user ? `Signed in as ${user.login}` : 'Forget the API key held by this tab'}
-        >
-          <LogOut size={14} /> <span className="truncate">Sign out{user ? ` ${user.login}` : ''}</span>
-        </button>
-        <button
-          className="btn btn-ghost btn-sm btn-icon"
-          onClick={toggleTheme}
-          title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-          aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-        >
-          {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
-        </button>
-      </div>
-    </aside>
-  );
-}
-
+/** Header, context and navigation stay mounted; only the page below them changes. */
 function Shell() {
-  const location = useLocation();
-  // The drawer is open for the page it was opened on, so navigating closes it.
-  const [openOn, setOpenOn] = useState<string | null>(null);
-  const drawerOpen = openOn === location.pathname;
-  const setDrawerOpen = (open: boolean) => setOpenOn(open ? location.pathname : null);
-
+  const { pathname } = useLocation();
   return (
     <div className="app-layout">
-      <header className="topbar">
-        <NavLink to="/" className="sidebar-logo"><Logo size={24} /></NavLink>
-        <button
-          className="btn btn-ghost btn-icon"
-          onClick={() => setDrawerOpen(!drawerOpen)}
-          aria-label={drawerOpen ? 'Close navigation' : 'Open navigation'}
-          aria-expanded={drawerOpen}
-        >
-          {drawerOpen ? <X size={18} /> : <Menu size={18} />}
-        </button>
-      </header>
-      <div className={`sidebar-scrim ${drawerOpen ? 'open' : ''}`} onClick={() => setDrawerOpen(false)} />
-      <Sidebar open={drawerOpen} />
-      <main className="main-content">
-        <div className="main-inner">
-          <div className="main-top-links">
-            <Link to="/guide" className="btn btn-ghost btn-sm"><BookOpen size={14} /> Developer guide</Link>
-          </div>
-          <AnimatedRoutes />
+      <a href="#main" className="skip-link">Skip to content</a>
+      <AppHeader brand={<Link to="/" className="brand" aria-label="GitOracle home"><Logo size={26} /></Link>} />
+      <ContextBar />
+      <main id="main" className="main-content" tabIndex={-1}>
+        <div className={`main-inner ${WIDE_PAGES.test(pathname) ? 'wide' : ''}`}>
+          <RouteContent />
         </div>
       </main>
     </div>
@@ -337,6 +156,7 @@ function Shell() {
 
 function App() {
   return (
+    <MotionConfig reducedMotion="user">
     <ThemeProvider>
       <AuthProvider>
         <RepoProvider>
@@ -348,6 +168,7 @@ function App() {
         </RepoProvider>
       </AuthProvider>
     </ThemeProvider>
+    </MotionConfig>
   );
 }
 

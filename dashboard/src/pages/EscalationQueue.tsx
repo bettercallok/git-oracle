@@ -5,7 +5,6 @@ import { Check, X, ShieldAlert, ShieldCheck, Gauge, WifiOff, Clock } from 'lucid
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { containerVariants, itemVariants } from '../utils/motion';
 import { errorMessage, formatTime, relativeTime, shortRepo } from '../utils/format';
 import { PageHeader, Alert, EmptyState, LoadingState } from '../components/ui';
 
@@ -94,13 +93,13 @@ export default function EscalationQueue() {
   const pendingAction = mutation.isPending ? mutation.variables : undefined;
 
   return (
-    <motion.div variants={containerVariants} initial="hidden" animate="show">
+    <div>
       <PageHeader
         title="Escalations"
         description="Jobs an agent stopped on — low confidence, a guardrail block, or an error. Approve to send one back through planning, or reject it."
       />
 
-      <motion.div variants={itemVariants} className="stat-grid">
+      <div className="stat-grid">
         <div className="card">
           <div className="stat-head">
             <span className="stat-label">Waiting for review</span>
@@ -128,7 +127,7 @@ export default function EscalationQueue() {
           <div className="stat-value">{oldest ? relativeTime(oldest).replace(' ago', '') : '—'}</div>
           <div className="stat-subtitle">{oldest ? formatTime(oldest) : 'Queue is empty'}</div>
         </div>
-      </motion.div>
+      </div>
 
       <AnimatePresence>
         {notice && (
@@ -141,7 +140,7 @@ export default function EscalationQueue() {
         )}
       </AnimatePresence>
 
-      <motion.div variants={itemVariants} className="stack">
+      <div className="stack">
         {isLoading && <div className="card flush"><LoadingState label="Loading escalations…" /></div>}
         {isError && (
           <div className="card">
@@ -228,7 +227,7 @@ export default function EscalationQueue() {
             })}
           </AnimatePresence>
         )}
-      </motion.div>
-    </motion.div>
+      </div>
+    </div>
   );
 }

@@ -5,7 +5,6 @@ import { GitBranch, ArrowRight, CheckCircle2, Loader2, Search, Zap, FolderGit2, 
 import { apiClient } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useRepos } from '../context/RepoContext';
-import { containerVariants, itemVariants } from '../utils/motion';
 import { errorMessage } from '../utils/format';
 import { PageHeader, Alert, EmptyState } from '../components/ui';
 
@@ -79,7 +78,7 @@ export default function FixCommand() {
   }
 
   return (
-    <motion.div variants={containerVariants} initial="hidden" animate="show" style={{ maxWidth: 760 }}>
+    <div style={{ maxWidth: 760 }}>
       <PageHeader
         title="Ask to fix"
         description="Describe the bug in plain English. GitOracle finds the cause, writes a patch, runs your tests and opens a pull request."
@@ -112,7 +111,7 @@ export default function FixCommand() {
             </div>
           </motion.div>
         ) : (
-          <motion.form key="form" variants={itemVariants} onSubmit={handleSubmit}>
+          <form key="form" onSubmit={handleSubmit}>
             <div className="card" style={{ padding: '24px 26px', marginBottom: 16 }}>
               <div className="field">
                 <label className="form-label" htmlFor="repo-url-input"><FolderGit2 size={14} /> Repository</label>
@@ -200,7 +199,7 @@ export default function FixCommand() {
               </div>
             </div>
 
-            <motion.div variants={itemVariants} style={{ marginBottom: 16 }}>
+            <div style={{ marginBottom: 16 }}>
               <div className="form-label" style={{ marginBottom: 10 }}>How should it work?</div>
               <div className="grid-2" role="radiogroup" aria-label="Pipeline mode">
                 <label className={`option-card ${investigateFirst ? 'selected' : ''}`}>
@@ -224,7 +223,7 @@ export default function FixCommand() {
                   </div>
                 </label>
               </div>
-            </motion.div>
+            </div>
 
             {status === 'error' && (
               <motion.div initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} style={{ marginBottom: 16 }}>
@@ -232,7 +231,7 @@ export default function FixCommand() {
               </motion.div>
             )}
 
-            <motion.div variants={itemVariants} style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <button
                 id="submit-fix-btn"
                 type="submit"
@@ -243,10 +242,10 @@ export default function FixCommand() {
                   ? <><Loader2 size={16} className="spinner" /> Starting…</>
                   : <>Start fixing <ArrowRight size={16} /></>}
               </button>
-            </motion.div>
-          </motion.form>
+            </div>
+          </form>
         )}
       </AnimatePresence>
-    </motion.div>
+    </div>
   );
 }

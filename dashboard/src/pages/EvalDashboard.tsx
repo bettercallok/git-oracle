@@ -2,7 +2,6 @@ import { motion } from 'framer-motion';
 import { useQuery } from '@tanstack/react-query';
 import { Target, ListChecks, GitMerge, TrendingDown, LineChart, MessagesSquare, FileText, WifiOff, TestTubes } from 'lucide-react';
 import { apiClient } from '../api/client';
-import { containerVariants, itemVariants } from '../utils/motion';
 import { useNumberTicker } from '../utils/useNumberTicker';
 import { PageHeader, EmptyState, LoadingState } from '../components/ui';
 
@@ -108,7 +107,7 @@ export default function EvalDashboard() {
   const delta = evals.length > 1 ? (evals[0].accuracy - evals[1].accuracy) * 100 : null;
 
   return (
-    <motion.div variants={containerVariants} initial="hidden" animate="show">
+    <div>
       <PageHeader
         title="Evaluations"
         description="How well GitOracle finds root causes and writes fixes, measured against a golden dataset — plus what happened to the pull requests it opened."
@@ -123,7 +122,7 @@ export default function EvalDashboard() {
 
       {!evalsLoading && !evalsError && (
         <>
-          <motion.div variants={itemVariants} className="stat-grid">
+          <div className="stat-grid">
             <div className="card">
               <div className="stat-head">
                 <span className="stat-label">Latest accuracy</span>
@@ -169,9 +168,9 @@ export default function EvalDashboard() {
                 {recentRuns.length > 1 ? `Runs that scored lower than the one before, last ${recentRuns.length}` : 'Needs at least two runs'}
               </div>
             </div>
-          </motion.div>
+          </div>
 
-          <motion.div variants={itemVariants} className="grid-2" style={{ marginBottom: 16 }}>
+          <div className="grid-2" style={{ marginBottom: 16 }}>
             <div className="card">
               <div className="card-header">
                 <div>
@@ -251,9 +250,9 @@ export default function EvalDashboard() {
                 </div>
               )}
             </div>
-          </motion.div>
+          </div>
 
-          <motion.div variants={itemVariants} className="table-container">
+          <div className="table-container">
             <div className="card-header" style={{ margin: 0, padding: '16px 20px', borderBottom: '1px solid var(--border-subtle)' }}>
               <div>
                 <div className="card-title"><FileText size={16} /> Prompt versions</div>
@@ -299,9 +298,9 @@ export default function EvalDashboard() {
                 </table>
               </div>
             )}
-          </motion.div>
+          </div>
         </>
       )}
-    </motion.div>
+    </div>
   );
 }

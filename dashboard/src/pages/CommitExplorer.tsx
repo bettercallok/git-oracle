@@ -1,11 +1,9 @@
 import { useState, useMemo } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { motion } from 'framer-motion';
 import { useQuery } from '@tanstack/react-query';
 import { GitCommitHorizontal, ChevronLeft, ChevronRight, Search, FolderGit2, RefreshCw, X, AlertCircle } from 'lucide-react';
 import { useRepos } from '../context/RepoContext';
 import { apiClient } from '../api/client';
-import { containerVariants, itemVariants } from '../utils/motion';
 import { errorMessage, relativeTime } from '../utils/format';
 import { PageHeader, Alert, EmptyState, Avatar } from '../components/ui';
 
@@ -98,7 +96,7 @@ export default function CommitExplorer() {
   const goTo = (p: number) => { setPage(p); window.scrollTo({ top: 0, behavior: 'smooth' }); };
 
   return (
-    <motion.div variants={containerVariants} initial="hidden" animate="show">
+    <div>
       <PageHeader
         title="Commits"
         description={repo
@@ -112,18 +110,18 @@ export default function CommitExplorer() {
       />
 
       {!repo && (
-        <motion.div variants={itemVariants} className="card dashed">
+        <div className="card dashed">
           <EmptyState
             icon={<FolderGit2 size={20} />}
             title="No active repository"
             description="Pick a repository to browse its commits."
             action={<Link to="/repos" className="btn btn-primary">Choose a repository</Link>}
           />
-        </motion.div>
+        </div>
       )}
 
       {repo && (
-        <motion.div variants={itemVariants} className="table-container">
+        <div className="table-container">
           <div className="table-toolbar">
             <div className="input-wrap" style={{ flex: 1, maxWidth: 380 }}>
               <Search size={14} className="input-icon" />
@@ -230,8 +228,8 @@ export default function CommitExplorer() {
               </button>
             </div>
           )}
-        </motion.div>
+        </div>
       )}
-    </motion.div>
+    </div>
   );
 }

@@ -5,7 +5,6 @@ import { Play, RotateCcw, CheckCircle2, XCircle, Loader2, Webhook, TerminalSquar
 import { apiClient } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useRepos } from '../context/RepoContext';
-import { containerVariants, itemVariants } from '../utils/motion';
 import { PageHeader, Alert, EmptyState } from '../components/ui';
 
 const buildPayload = (repo: string) => JSON.stringify({
@@ -75,19 +74,19 @@ export default function Simulator() {
   const ok = response && response.status >= 200 && response.status < 300;
 
   return (
-    <motion.div variants={containerVariants} initial="hidden" animate="show">
+    <div>
       <PageHeader
         title="Webhook simulator"
         description="Simulate a failed GitHub Actions run to start the full pipeline without waiting for a real one."
       />
 
-      <motion.div variants={itemVariants} style={{ marginBottom: 16 }}>
+      <div style={{ marginBottom: 16 }}>
         <Alert tone="warning" title="This starts a real job">
           It uses your LLM provider and can open a real pull request on the repository in the payload, which must be on your allow-list.
         </Alert>
-      </motion.div>
+      </div>
 
-      <motion.div variants={itemVariants} className="grid-sidebar">
+      <div className="grid-sidebar">
         <div className="card">
           <div className="card-header">
             <div>
@@ -144,7 +143,7 @@ export default function Simulator() {
             </p>
           )}
         </div>
-      </motion.div>
-    </motion.div>
+      </div>
+    </div>
   );
 }
