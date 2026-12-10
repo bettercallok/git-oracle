@@ -480,7 +480,8 @@ code.inline {
   margin-bottom: 24px;
   flex-wrap: wrap;
 }
-.page-header-main { min-width: 0; flex: 1; }
+/* Wraps the actions under the title before the title has to squeeze. */
+.page-header-main { min-width: 0; flex: 1 1 340px; }
 .page-header-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 
 .page-eyebrow {
@@ -507,7 +508,7 @@ a.page-eyebrow:hover { color: var(--text-primary); }
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .page-title .mono, .page-title .badge { font-family: var(--mono); }
 .page-title .badge { font-family: var(--font); }

@@ -297,7 +297,7 @@ export default function JobFeed() {
                 ))}
               </ul>
               {escalations.length > REVIEW_PREVIEW && (
-                <p className="panel-note">Showing {REVIEW_PREVIEW} of {escalations.length}, oldest last. <Link to="/escalations" className="link">Review them all</Link></p>
+                <p className="panel-note">Showing {REVIEW_PREVIEW} of {escalations.length}. <Link to="/escalations" className="link">Review them all</Link></p>
               )}
             </>
           )}
