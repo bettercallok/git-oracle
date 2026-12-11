@@ -35,7 +35,9 @@ import java.util.UUID;
  * list, or have been invited to an organisation. A platform admin works in the
  * default tenant, which is where a single-operator install's jobs live. Someone on
  * the invite list gets an organisation of their own, empty until a platform admin
- * adds repositories. Invitations are accepted automatically at sign-in.
+ * adds repositories. Invitations are accepted automatically at sign-in. With open
+ * sign-up (LoginPolicy) everyone is treated as on the list, so anyone gets an
+ * organisation of their own, up to the operator's cap on organisations.
  *
  * <p>A membership that came from the operator's lists rather than an invitation
  * lasts only while those lists still allow it, so removing someone from a list and
@@ -50,6 +52,13 @@ public class LoginService {
     private static final Duration EXPIRED_SESSION_RETENTION = Duration.ofDays(30);
 
     public record IssuedSession(String token, Duration ttl) {}
+
+    /** Open sign-up would have to create an organisation, and there are already as many as it may. */
+    public static class SignupFullException extends RuntimeException {
+        public SignupFullException() {
+            super("Open sign-up has reached its limit on organisations");
+        }
+    }
 
     private final LoginPolicy policy;
     private final UserAccountRepository users;
@@ -83,7 +92,7 @@ public class LoginService {
     public Optional<IssuedSession> signIn(GitHubOAuthClient.GitHubUser gitHubUser) {
         OffsetDateTime now = OffsetDateTime.now();
         boolean admin = policy.isPlatformAdmin(gitHubUser.id());
-        boolean listed = policy.isInvited(gitHubUser.id(), gitHubUser.login());
+        boolean listed = policy.mayOwnOrganization(gitHubUser.id(), gitHubUser.login());
         List<OrgInvitation> pending =
             invitations.findByGithubIdAndAcceptedAtIsNullAndRevokedAtIsNullAndExpiresAtAfter(gitHubUser.id(), now);
 
@@ -94,6 +103,14 @@ public class LoginService {
         if (!admin && !listed && pending.isEmpty() && !hasInvitedMembership) {
             logger.warn("Sign-in refused: GitHub account {} (id {}) has no access", gitHubUser.login(), gitHubUser.id());
             return Optional.empty();
+        }
+        // Before anything is saved: a refused person must leave no user row behind.
+        if (!admin && pending.isEmpty() && !policy.isInvited(gitHubUser.id(), gitHubUser.login())
+                && existing.map(user -> usableMemberships(user, false, listed).isEmpty()).orElse(true)
+                && organizationCount() >= policy.maxSignupOrganizations()) {
+            logger.warn("Sign-up refused for GitHub account {} (id {}): there are already {} organisations",
+                gitHubUser.login(), gitHubUser.id(), policy.maxSignupOrganizations());
+            throw new SignupFullException();
         }
 
         UserAccount user = existing.orElseGet(() -> {
@@ -150,6 +167,10 @@ public class LoginService {
         return Optional.of(new IssuedSession(token.token(), sessionTtl));
     }
 
+    private long organizationCount() {
+        return entityManager.createQuery("SELECT COUNT(t) FROM Tenant t", Long.class).getSingleResult();
+    }
+
     /** Moves a session to another organisation the person belongs to. */
     @Transactional
     public boolean switchOrganization(UUID sessionId, UUID tenantId) {
@@ -159,7 +180,7 @@ public class LoginService {
         if (user == null) return false;
 
         boolean admin = policy.isPlatformAdmin(user.getGithubId());
-        OrgMembership target = usableMemberships(user, admin, policy.isInvited(user.getGithubId(), user.getGithubLogin())).stream()
+        OrgMembership target = usableMemberships(user, admin, policy.mayOwnOrganization(user.getGithubId(), user.getGithubLogin())).stream()
             .filter(m -> m.getTenantId().equals(tenantId)).findFirst().orElse(null);
         if (target == null) return false;
 
@@ -175,7 +196,7 @@ public class LoginService {
     @Transactional(readOnly = true)
     public List<OrgMembership> organizationsOf(UUID userId) {
         return users.findById(userId)
-            .map(user -> usableMemberships(user, policy.isPlatformAdmin(user.getGithubId()), policy.isInvited(user.getGithubId(), user.getGithubLogin())))
+            .map(user -> usableMemberships(user, policy.isPlatformAdmin(user.getGithubId()), policy.mayOwnOrganization(user.getGithubId(), user.getGithubLogin())))
             .orElse(List.of());
     }
 
@@ -283,7 +304,7 @@ public class LoginService {
         UserAccount user = users.findById(session.getUserId()).orElse(null);
         if (user == null) return false;
         boolean admin = policy.isPlatformAdmin(user.getGithubId());
-        return usableMemberships(user, admin, policy.isInvited(user.getGithubId(), user.getGithubLogin())).stream()
+        return usableMemberships(user, admin, policy.mayOwnOrganization(user.getGithubId(), user.getGithubLogin())).stream()
             .filter(m -> m.getTenantId().equals(session.getTenantId()))
             .anyMatch(m -> m.getRole().sessionScopes(admin).equals(ApiKey.Scopes.parse(session.getScopes())));
     }

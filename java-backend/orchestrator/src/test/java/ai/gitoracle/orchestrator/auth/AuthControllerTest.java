@@ -134,6 +134,18 @@ class AuthControllerTest {
     }
 
     @Test
+    void aFullOpenSignupIsReportedAsThat() {
+        GitHubOAuthClient.GitHubUser user = new GitHubOAuthClient.GitHubUser(7, "mallory");
+        when(github.exchangeCode(anyString(), anyString())).thenReturn(user);
+        when(logins.signIn(user)).thenThrow(new LoginService.SignupFullException());
+
+        ResponseEntity<Void> response = controller.callback("code", "st", null, "st");
+
+        assertThat(location(response)).endsWith("/login?error=signup_full");
+        assertThat(cookies(response)).noneMatch(c -> c.startsWith("gitoracle_session="));
+    }
+
+    @Test
     void someoneNotInvitedGetsNoSessionCookie() {
         GitHubOAuthClient.GitHubUser user = new GitHubOAuthClient.GitHubUser(7, "mallory");
         when(github.exchangeCode(anyString(), anyString())).thenReturn(user);

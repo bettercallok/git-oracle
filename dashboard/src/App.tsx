@@ -9,6 +9,7 @@ import { Logo } from './components/Logo';
 import { LoadingState, PageSkeleton } from './components/ui';
 import { AppHeader, ContextBar } from './components/Navigation';
 import { pageEnter } from './utils/motion';
+import { GitHubSetupNotice } from './components/GitHubSetup';
 
 // Pages load on first visit instead of all up front: every page used to be in
 // one 548 KB bundle. Login stays eager — the auth guard renders it immediately.
@@ -147,6 +148,7 @@ function Shell() {
       <ContextBar />
       <main id="main" className="main-content" tabIndex={-1}>
         <div className={`main-inner ${WIDE_PAGES.test(pathname) ? 'wide' : ''}`}>
+          <GitHubSetupNotice />
           <RouteContent />
         </div>
       </main>

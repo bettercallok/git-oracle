@@ -6,17 +6,13 @@ import { apiClient } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useRepos } from '../context/RepoContext';
 import { Alert, Avatar, EmptyState, LoadingState, PageHeader } from '../components/ui';
+import { GitHubSetupSteps } from '../components/GitHubSetup';
+import { useGitHubConnection } from '../hooks/useGitHubConnection';
 
 const errorMessage = (error: unknown): string => {
   const data = (error as { response?: { data?: { error?: string; message?: string; detail?: string } } }).response?.data;
   return data?.error && data.error !== 'Forbidden' ? data.error : data?.detail ?? data?.message ?? 'Something went wrong. Please try again.';
 };
-
-interface GitHubConnection {
-  connected: boolean;
-  canConnect: boolean;
-  shared: boolean;
-}
 
 interface InstallationRepo {
   fullName: string;
@@ -42,11 +38,7 @@ export default function RepoManager() {
   const outcome = CONNECT_OUTCOME[searchParams.get('github') ?? ''];
   const isOwner = isPlatformAdmin || role === 'OWNER';
 
-  const connection = useQuery({
-    queryKey: ['org-github'],
-    queryFn: async () => (await apiClient.get('/org/github')).data as GitHubConnection,
-    enabled: canManageOrg,
-  });
+  const connection = useGitHubConnection();
   const available = useQuery({
     queryKey: ['org-github-repos'],
     queryFn: async () => (await apiClient.get('/org/github/repos')).data as InstallationRepo[],
@@ -116,7 +108,7 @@ export default function RepoManager() {
               <div className="status-hint">
                 {connection.data.connected
                   ? 'Connected. GitOracle can only reach the repositories you installed the App on.'
-                  : 'Not connected. Install the GitHub App on your repositories so jobs can read them and open pull requests.'}
+                  : 'Not connected. This organisation has to install the GitOracle GitHub App on its GitHub account before any job can run: without it GitOracle can\'t read your code or open pull requests.'}
               </div>
             </div>
             {isOwner && connection.data.canConnect && (
@@ -130,10 +122,12 @@ export default function RepoManager() {
               </div>
             )}
           </div>
-          {isOwner && !connection.data.canConnect && !connection.data.connected && (
-            <div className="status-hint" style={{ marginTop: 8 }}>The person who runs this GitOracle needs to set <code className="inline">GITHUB_APP_SLUG</code> first.</div>
+          {!connection.data.connected && (
+            <div style={{ marginTop: 12 }}>
+              <div className="form-label">How to connect</div>
+              <GitHubSetupSteps isOwner={isOwner} canConnect={connection.data.canConnect} />
+            </div>
           )}
-          {!isOwner && !connection.data.connected && <div className="status-hint" style={{ marginTop: 8 }}>An owner of this organisation can connect it.</div>}
           {available.isError && <div className="form-error">Couldn't read the repositories from GitHub.</div>}
           {notYetAllowed.length > 0 && (
             <div style={{ marginTop: 14 }}>
