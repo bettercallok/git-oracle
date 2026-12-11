@@ -46,9 +46,9 @@ export default function DeveloperGuide() {
       </nav>
 
       <Section id="hosted" title="Use a hosted GitOracle">
-        <p>Access is by invitation, and you don't need a key.</p>
+        <p>You don't need a key. Access is by invitation, unless the server has open sign-up on.</p>
         <ol className="guide-steps">
-          <li>Ask an admin of your organisation to invite your GitHub username. An invitation lasts 7 days.</li>
+          <li>Ask an admin of your organisation to invite your GitHub username. An invitation lasts 7 days. With open sign-up, skip this: your first sign-in creates an organisation of your own, with monthly limits on jobs and LLM tokens.</li>
           <li>Open the dashboard and click <strong>Sign in with GitHub</strong>.</li>
           <li>On <strong>Repositories</strong>, an owner connects your GitHub account or organisation, then an admin chooses which repositories to allow.</li>
           <li>On <strong>Jobs</strong>, click <strong>Ask to fix</strong> and describe a bug. Anything that needs your decision shows under <strong>Needs review</strong>.</li>
@@ -109,6 +109,7 @@ OPENAI_API_KEY=<your provider key>`}</Code>
           <li>Set <Inline>GITHUB_APP_CLIENT_ID</Inline> and <Inline>GITHUB_APP_CLIENT_SECRET</Inline>.</li>
           <li>Set <Inline>GITORACLE_ADMIN_GITHUB_IDS</Inline> to your numeric id, the <Inline>id</Inline> at <Inline>{'https://api.github.com/users/<you>'}</Inline>.</li>
           <li>Add anyone else to <Inline>GITORACLE_INVITED_GITHUB_USERS</Inline> by numeric GitHub id (a login also works, but can be re-registered by someone else if its owner gives it up), then restart.</li>
+          <li>Or set <Inline>GITORACLE_OPEN_SIGNUP=true</Inline> to let any GitHub account in with an organisation of its own. Each one is held to <Inline>GITORACLE_ORG_MONTHLY_JOBS</Inline> and <Inline>GITORACLE_ORG_MONTHLY_TOKENS</Inline>, and sign-up stops at <Inline>GITORACLE_SIGNUP_MAX_ORGANIZATIONS</Inline> organisations (default 100). Make your GitHub App public so other accounts can install it.</li>
         </ol>
         <p>The login page then offers GitHub only, without the API key form.</p>
       </Section>
@@ -118,7 +119,7 @@ OPENAI_API_KEY=<your provider key>`}</Code>
           <table className="guide-table">
             <thead><tr><th>Method</th><th>Best for</th><th>How to get it</th></tr></thead>
             <tbody>
-              <tr><td><strong>Sign in with GitHub</strong></td><td>People using the dashboard</td><td>An organisation admin invites your GitHub account, with a role: viewer, member, admin or owner.</td></tr>
+              <tr><td><strong>Sign in with GitHub</strong></td><td>People using the dashboard</td><td>An organisation admin invites your GitHub account, with a role: viewer, member, admin or owner. With open sign-up, any account can sign in and owns a new organisation.</td></tr>
               <tr><td><strong>API key</strong></td><td>Scripts and CI</td><td>Create one under <strong>Organisation → API keys</strong> after signing in. It's shown only once.</td></tr>
               <tr><td><strong>Bootstrap key</strong></td><td>Your own copy, before GitHub sign-in is set up</td><td><Inline>GITORACLE_API_KEY</Inline> in your <Inline>.env</Inline>. Turn it off before hosting.</td></tr>
             </tbody>

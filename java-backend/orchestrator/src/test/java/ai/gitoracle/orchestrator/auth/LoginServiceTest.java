@@ -13,6 +13,7 @@ import ai.gitoracle.orchestrator.repository.UserAccountRepository;
 import ai.gitoracle.orchestrator.repository.UserSessionRepository;
 import ai.gitoracle.orchestrator.service.AuditLog;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.TypedQuery;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -25,6 +26,7 @@ import java.util.Optional;
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -324,5 +326,65 @@ class LoginServiceTest {
         service.signOut(id);
 
         assertThat(session.getRevokedAt()).isNotNull();
+    }
+
+    /** Open sign-up with room for {@code max} organisations, of which {@code existing} exist. */
+    @SuppressWarnings("unchecked")
+    private LoginService openSignup(int max, long existing) {
+        TypedQuery<Long> count = mock(TypedQuery.class);
+        when(count.getSingleResult()).thenReturn(existing);
+        when(entityManager.createQuery(anyString(), eq(Long.class))).thenReturn(count);
+        return new LoginService(new LoginPolicy("alice", String.valueOf(ADMIN_ID), true, max, 50, 5_000_000), users, sessions,
+            memberships, invitations, mock(AuditLog.class), entityManager, Duration.ofDays(7));
+    }
+
+    @Test
+    void openSignupGivesAStrangerAnOrganisationOfTheirOwn() {
+        openSignup(100, 3).signIn(new GitHubOAuthClient.GitHubUser(7, "mallory")).orElseThrow();
+
+        UserSession session = savedSession();
+        assertThat(session.getTenantId()).isEqualTo(NEW_TENANT);
+        assertThat(session.getScopes()).contains("org:owner").doesNotContain("platform:admin");
+    }
+
+    @Test
+    void openSignupMakesNoSecondOrganisationForSomeoneWhoHasOne() {
+        UserAccount mallory = account(7, "mallory", OTHER_ORG);
+        exists(mallory);
+        member(mallory, OTHER_ORG, OrgRole.OWNER, null);
+
+        openSignup(100, 3).signIn(new GitHubOAuthClient.GitHubUser(7, "mallory")).orElseThrow();
+
+        assertThat(savedSession().getTenantId()).isEqualTo(OTHER_ORG);
+        verify(entityManager, never()).persist(any());
+    }
+
+    @Test
+    void openSignupRefusesANewOrganisationOnceFullAndSavesNothing() {
+        LoginService full = openSignup(10, 10);
+
+        assertThatThrownBy(() -> full.signIn(new GitHubOAuthClient.GitHubUser(7, "mallory")))
+            .isInstanceOf(LoginService.SignupFullException.class);
+        verify(users, never()).save(any());
+        verify(sessions, never()).save(any());
+        verify(entityManager, never()).persist(any());
+    }
+
+    @Test
+    void whenSignupIsFullTheOperatorsListAndInvitationsStillWork() {
+        LoginService full = openSignup(10, 10);
+        assertThat(full.signIn(new GitHubOAuthClient.GitHubUser(8, "alice"))).isPresent();
+
+        pendingInvitation(9, OTHER_ORG, OrgRole.MEMBER);
+        assertThat(full.signIn(new GitHubOAuthClient.GitHubUser(9, "bob"))).isPresent();
+    }
+
+    @Test
+    void anOrganisationFromOpenSignupStopsWorkingWhenItIsTurnedOff() {
+        UserAccount mallory = account(7, "mallory", OTHER_ORG);
+        exists(mallory);
+        member(mallory, OTHER_ORG, OrgRole.OWNER, null);
+
+        assertThat(service.signIn(new GitHubOAuthClient.GitHubUser(7, "mallory"))).isEmpty();
     }
 }

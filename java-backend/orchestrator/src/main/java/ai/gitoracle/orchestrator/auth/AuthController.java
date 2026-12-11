@@ -101,6 +101,7 @@ public class AuthController {
     public Map<String, Object> config() {
         Map<String, Object> config = new java.util.LinkedHashMap<>();
         config.put("githubLogin", github.isConfigured() && policy.admitsAnyone());
+        config.put("openSignup", github.isConfigured() && policy.isOpenSignup());
         if (langfusePublicUrl != null && !langfusePublicUrl.isBlank()) {
             config.put("langfuseUrl", langfusePublicUrl.trim().replaceAll("/+$", ""));
         }
@@ -154,6 +155,8 @@ public class AuthController {
         } catch (GitHubOAuthClient.GitHubLoginException | RestClientException e) {
             logger.warn("Sign-in failed talking to GitHub: {}", e.getMessage());
             return redirectToLogin("login_failed").header(HttpHeaders.SET_COOKIE, clearState).build();
+        } catch (LoginService.SignupFullException e) {
+            return redirectToLogin("signup_full").header(HttpHeaders.SET_COOKIE, clearState).build();
         }
         if (session.isEmpty()) {
             return redirectToLogin("not_invited").header(HttpHeaders.SET_COOKIE, clearState).build();

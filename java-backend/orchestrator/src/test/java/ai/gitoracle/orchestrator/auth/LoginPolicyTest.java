@@ -3,6 +3,7 @@ package ai.gitoracle.orchestrator.auth;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class LoginPolicyTest {
 
@@ -36,5 +37,28 @@ class LoginPolicyTest {
         assertThat(new LoginPolicy("", "").admitsAnyone()).isFalse();
         assertThat(new LoginPolicy(null, null).admitsAnyone()).isFalse();
         assertThat(policy.admitsAnyone()).isTrue();
+    }
+
+    @Test
+    void openSignupLetsAnyoneOwnAnOrganisationButOnlyTheListIsTheList() {
+        LoginPolicy open = new LoginPolicy("alice", "", true, 100, 50, 5_000_000);
+        assertThat(open.mayOwnOrganization(7, "mallory")).isTrue();
+        assertThat(open.isInvited(7, "mallory")).isFalse();
+        assertThat(open.admitsAnyone()).isTrue();
+        assertThat(new LoginPolicy("", "", true, 100, 50, 5_000_000).admitsAnyone()).isTrue();
+        assertThat(policy.mayOwnOrganization(7, "mallory")).isFalse();
+        assertThat(policy.mayOwnOrganization(7, "alice")).isTrue();
+    }
+
+    @Test
+    void openSignupWithoutMonthlyLimitsRefusesToStart() {
+        assertThatThrownBy(() -> new LoginPolicy("", "", true, 100, 0, 5_000_000))
+            .isInstanceOf(IllegalStateException.class).hasMessageContaining("GITORACLE_ORG_MONTHLY_JOBS");
+        assertThatThrownBy(() -> new LoginPolicy("", "", true, 100, 50, 0))
+            .isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> new LoginPolicy("", "", true, 0, 50, 5_000_000))
+            .isInstanceOf(IllegalStateException.class).hasMessageContaining("GITORACLE_SIGNUP_MAX_ORGANIZATIONS");
+        // Invite-only needs no limits: the operator chose every organisation.
+        assertThat(new LoginPolicy("", "", false, 0, 0, 0).isOpenSignup()).isFalse();
     }
 }

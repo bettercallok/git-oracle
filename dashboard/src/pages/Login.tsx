@@ -21,6 +21,7 @@ const SIGN_IN_ERRORS: Record<string, string> = {
   cancelled: 'Sign-in was cancelled on GitHub.',
   login_failed: 'Sign-in with GitHub failed. Please try again.',
   not_configured: 'Sign in with GitHub is not set up on this server.',
+  signup_full: 'This GitOracle is not taking new organisations right now. Ask the person who runs it to invite you.',
 };
 
 export default function Login() {
@@ -28,6 +29,7 @@ export default function Login() {
   const signInError = SIGN_IN_ERRORS[searchParams.get('error') ?? ''];
   // null until the server answers. An error means the same as "not available".
   const [githubLogin, setGithubLogin] = useState<boolean | null>(null);
+  const [openSignup, setOpenSignup] = useState(false);
   const [key, setKey] = useState('');
   const [reveal, setReveal] = useState(false);
   const [error, setError] = useState('');
@@ -36,7 +38,10 @@ export default function Login() {
 
   useEffect(() => {
     apiClient.get('/auth/config')
-      .then(({ data }) => setGithubLogin(!!data.githubLogin))
+      .then(({ data }) => {
+        setGithubLogin(!!data.githubLogin);
+        setOpenSignup(!!data.openSignup);
+      })
       .catch(() => setGithubLogin(false));
   }, []);
 
@@ -83,7 +88,11 @@ export default function Login() {
 
           <h1 className="auth-title">Sign in</h1>
           <p className="auth-sub">
-            {githubLogin ? 'Use your GitHub account. Access is by invitation.' : 'Use an API key issued by your GitOracle gateway.'}
+            {githubLogin
+              ? openSignup
+                ? 'Use your GitHub account. New accounts get an organisation of their own.'
+                : 'Use your GitHub account. Access is by invitation.'
+              : 'Use an API key issued by your GitOracle gateway.'}
           </p>
 
           {signInError && <div className="form-error" role="alert" style={{ marginTop: 18 }}><AlertCircle size={13} /> {signInError}</div>}

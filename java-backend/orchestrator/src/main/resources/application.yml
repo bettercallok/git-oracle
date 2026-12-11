@@ -14,6 +14,9 @@ gitoracle:
     dashboard-url: ${GITORACLE_DASHBOARD_URL:http://localhost:5173}
     invited-github-users: ${GITORACLE_INVITED_GITHUB_USERS:}
     admin-github-ids: ${GITORACLE_ADMIN_GITHUB_IDS:}
+    # Any GitHub account may sign in and gets an organisation of its own (LoginPolicy).
+    open-signup: ${GITORACLE_OPEN_SIGNUP:false}
+    signup-max-organizations: ${GITORACLE_SIGNUP_MAX_ORGANIZATIONS:100}
     session-ttl: ${GITORACLE_SESSION_TTL:P7D}
     # The App's URL name, from github.com/apps/<slug>. Needed to connect organisations.
     github-app-slug: ${GITHUB_APP_SLUG:}
