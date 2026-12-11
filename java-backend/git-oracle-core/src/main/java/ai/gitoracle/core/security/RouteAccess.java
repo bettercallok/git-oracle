@@ -66,7 +66,10 @@ public final class RouteAccess {
             return read ? Access.SESSION : Access.SESSION_WRITE;
         }
         if (path.equals("/api/v1/org") || path.startsWith("/api/v1/org/")) {
-            boolean forEveryMember = path.equals("/api/v1/org") || path.equals("/api/v1/org/members") || path.equals("/api/v1/org/usage");
+            // GET /org/github says only whether GitHub is connected: every member needs to
+            // know, since nothing in an unconnected organisation can run.
+            boolean forEveryMember = path.equals("/api/v1/org") || path.equals("/api/v1/org/members")
+                || path.equals("/api/v1/org/usage") || path.equals("/api/v1/org/github");
             return read && forEveryMember ? Access.READ : Access.ORG_ADMIN;
         }
         // An eval result says how good the system is, so not everyone may publish one.

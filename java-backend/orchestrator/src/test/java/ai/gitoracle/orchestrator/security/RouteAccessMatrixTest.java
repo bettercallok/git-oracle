@@ -65,7 +65,7 @@ class RouteAccessMatrixTest {
         entry("GET /api/v1/org", Access.READ),
         entry("PUT /api/v1/org", Access.ORG_ADMIN),
         entry("GET /api/v1/org/usage", Access.READ),
-        entry("GET /api/v1/org/github", Access.ORG_ADMIN),
+        entry("GET /api/v1/org/github", Access.READ),
         entry("POST /api/v1/org/github/connect", Access.ORG_ADMIN),
         entry("DELETE /api/v1/org/github", Access.ORG_ADMIN),
         entry("GET /api/v1/org/github/repos", Access.ORG_ADMIN),
